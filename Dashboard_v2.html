@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>合規後台 - 整合資訊看板 (V44 Final)</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Alpine.js -->
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.13.3/dist/cdn.min.js"></script>
+    <!-- Apache ECharts -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/echarts/5.4.3/echarts.min.js"></script>
+    <!-- FontAwesome & Phosphor Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        dark: { bg: '#1a1c23', surface: '#24262d', text: '#e2e8f0' }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body { font-family: 'Microsoft JhengHei', sans-serif; background-color: #f3f4f6; }
+        .card-shadow { box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06); }
+        
+        /* 捲軸優化 */
+        .custom-scroll::-webkit-scrollbar { width: 4px; }
+        .custom-scroll::-webkit-scrollbar-track { background: #f1f1f1; }
+        .custom-scroll::-webkit-scrollbar-thumb { background: #d1d5db; border-radius: 2px; }
+        .custom-scroll::-webkit-scrollbar-thumb:hover { background: #9ca3af; }
+        
+        .marquee-container { height: 350px; overflow-y: auto; scrollbar-width: none; -ms-overflow-style: none; }
+        .marquee-container::-webkit-scrollbar { display: none; }
+
+        /* Switch 按鈕樣式 */
+        .tab-btn { padding: 2px 10px; border-radius: 4px; font-size: 0.75rem; transition: all 0.2s; cursor: pointer; font-weight: 600; }
+        .tab-btn-active { background-color: white; color: #2563eb; box-shadow: 0 1px 2px rgba(0,0,0,0.1); }
+        .tab-btn-orange-active { background-color: white; color: #f97316; box-shadow: 0 1px 2px rgba(0,0,0,0.1); }
+        .tab-btn-inactive { color: #6b7280; }
+        .tab-btn-inactive:hover { background-color: #e5e7eb; }
+
+        .switch-btn { padding: 4px 10px; border-radius: 9999px; font-size: 0.75rem; transition: all 0.3s; cursor: pointer; border: 1px solid transparent; font-weight: 500; white-space: nowrap; }
+        @media (min-width: 768px) { .switch-btn { padding: 4px 16px; font-size: 0.85rem; } }
+        .switch-btn-inactive { background-color: #f3f4f6; color: #6b7280; border-color: #e5e7eb; }
+        .switch-btn-inactive:hover { background-color: #e5e7eb; }
+
+        /* 顏色主題 */
+        .btn-purple.active { background-color: #ffffff; color: #8b5cf6; box-shadow: 0 2px 4px rgba(139, 92, 246, 0.25); border-color: #ddd6fe; }
+        .btn-green.active { background-color: #ffffff; color: #10b981; box-shadow: 0 2px 4px rgba(16, 185, 129, 0.25); border-color: #a7f3d0; }
+        .btn-pink.active { background-color: #ffffff; color: #db2777; box-shadow: 0 2px 4px rgba(219, 39, 119, 0.25); border-color: #fbcfe8; }
+        .btn-blue.active { background-color: #ffffff; color: #2563eb; box-shadow: 0 2px 4px rgba(37, 99, 235, 0.25); }
+
+        /* Toggle Switch (綠底白點) */
+        .toggle-wrapper { position: relative; display: inline-block; width: 36px; height: 20px; vertical-align: middle; }
+        .toggle-checkbox { opacity: 0; width: 0; height: 0; }
+        .toggle-track { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #d1d5db; transition: .3s; border-radius: 34px; }
+        .toggle-track:before { position: absolute; content: ""; height: 16px; width: 16px; left: 2px; bottom: 2px; background-color: white; transition: .3s; border-radius: 50%; box-shadow: 0 1px 2px rgba(0,0,0,0.2); }
+        .toggle-checkbox:checked + .toggle-track { background-color: #10b981; }
+        .toggle-checkbox:checked + .toggle-track:before { transform: translateX(16px); }
+        
+        /* 呼吸燈 */
+        .pulse-dot { width: 8px; height: 8px; background-color: #10b981; border-radius: 50%; animation: pulse 2s infinite; }
+        @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); } 70% { box-shadow: 0 0 0 6px rgba(16, 185, 129, 0); } 100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); } }
+        
+        /* 排行榜名次樣式 */
+        .rank-badge { width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; font-size: 0.75rem; font-weight: bold; }
+        .rank-1 { background-color: #fbbf24; color: white; } .rank-2 { background-color: #94a3b8; color: white; } .rank-3 { background-color: #b45309; color: white; } .rank-other { background-color: #f3f4f6; color: #6b7280; }
+
+        /* 自定義日期選擇器樣式 */
+        #date-display-layer { transition: all 0.2s; display: flex; align-items: center; justify-content: center; border: 1px solid #e5e7eb; background-color: white; color: #4b5563; font-size: 0.75rem; cursor: pointer; }
+        .date-style-mobile { width: 32px; height: 32px; border-radius: 50%; }
+        @media (min-width: 768px) { .date-style-mobile { width: auto; height: 32px; border-radius: 0.375rem; padding: 0 12px; } }
+
+        /* VIP Dropdown */
+        .vip-dropdown-content { display: none; position: absolute; right: 0; top: 100%; background-color: white; min-width: 160px; box-shadow: 0 8px 16px rgba(0,0,0,0.15); z-index: 50; border-radius: 0.5rem; border: 1px solid #e5e7eb; max-height: 250px; overflow-y: auto; margin-top: 4px; }
+        .vip-dropdown-content.show { display: block; }
+        .vip-option { padding: 8px 12px; cursor: pointer; display: flex; align-items: center; gap: 8px; font-size: 0.85rem; }
+        .vip-option:hover { background-color: #f3f4f6; }
+        .vip-option input[type="checkbox"] { accent-color: #f97316; cursor: pointer; }
+
+        /* Sidebar Active Indicator */
+        .active-indicator { position: absolute; right: 0; top: 50%; transform: translateY(-50%); width: 4px; height: 24px; background-color: #8b5cf6; border-top-left-radius: 4px; border-bottom-left-radius: 4px; opacity: 0; transition: opacity 0.2s; z-index: 20; }
+        .menu-btn { position: relative; overflow: hidden; border-right: none !important; margin-right: 0 !important; }
+        .menu-btn:hover .active-indicator { opacity: 1; }
+
+        /* Sidebar Transitions */
+        .toast-enter { transform: translateX(100%); opacity: 0; }
+        .toast-enter-active { transform: translateX(0); opacity: 1; transition: all 0.3s ease-out; }
+        .toast-leave-active { transform: translateX(100%); opacity: 0; transition: all 0.3s ease-in; }
+        [x-cloak] { display: none !important; }
+    </style>
+</head>
+<body class="bg-gray-100 text-gray-800 font-sans antialiased h-screen flex overflow-hidden" 
+      :class="{ 'dark bg-gray-900 text-gray-100': isDark }"
+      x-data="appData()" 
+      @notify.window="addToast($event.detail)" 
+      onclick="closeAllDropdowns(event)">
+
+    <!-- Toast (Top Right) -->
+    <div class="fixed top-5 right-5 z-[70] flex flex-col gap-2 pointer-events-none">
+        <template x-for="toast in toasts" :key="toast.id">
+            <div class="pointer-events-auto bg-gray-800 text-white px-4 py-3 rounded shadow-lg flex items-center gap-3 min-w-[240px]"
+                 x-show="toast.visible"
+                 x-transition:enter="toast-enter" x-transition:enter-start="toast-enter"
+                 x-transition:enter-end="toast-enter-active" x-transition:leave="toast-leave-active"
+                 x-transition:leave-start="toast-enter-active" x-transition:leave-end="toast-leave-active">
+                <i class="ph ph-info text-yellow-400 text-xl"></i>
+                <span x-text="toast.message" class="text-sm font-medium"></span>
+            </div>
+        </template>
+    </div>
+
+    <!-- Mobile Sidebar Backdrop -->
+    <div x-show="sidebarOpen" class="fixed inset-0 bg-black/50 z-40 lg:hidden" @click="sidebarOpen = false" x-transition.opacity></div>
+
+    <!-- Sidebar -->
+    <aside class="fixed inset-y-0 left-0 z-50 h-full bg-white border-r border-gray-200 flex flex-col transition-transform duration-300 lg:static lg:translate-x-0"
+           :class="[ sidebarOpen ? 'lg:w-64' : 'lg:w-20', sidebarOpen ? 'translate-x-0 w-64' : '-translate-x-full lg:translate-x-0' ]">
+        <div class="h-16 flex items-center px-5 border-b border-gray-100 flex-shrink-0 gap-3 overflow-hidden justify-between lg:justify-start">
+            <button @click="toggleSidebar()" class="text-gray-500 hover:text-indigo-600 focus:outline-none flex-shrink-0 w-8 transition-transform active:scale-95">
+                <i class="ph text-2xl" :class="sidebarOpen && window.innerWidth < 1024 ? 'ph-x' : 'ph-list'"></i>
+            </button>
+            <span class="text-xl font-bold text-gray-800 whitespace-nowrap overflow-hidden transition-opacity duration-200" 
+                  :class="sidebarOpen ? 'opacity-100 delay-100' : 'opacity-0 w-0 lg:opacity-0'">合規後台</span>
+        </div>
+        <nav class="flex-1 overflow-y-auto py-4 px-3 space-y-1 no-scrollbar select-none overflow-x-visible">
+            <template x-for="(menu, index) in menuItems" :key="index">
+                <div class="relative menu-item-container mb-1">
+                    <button @click="toggleMenu(index)" class="w-full flex items-center px-3 py-2.5 rounded-lg hover:bg-gray-50 text-gray-600 transition-all menu-btn outline-none focus:ring-2 focus:ring-indigo-100"
+                            :class="[!sidebarOpen ? 'justify-center' : 'justify-between', (menu.isOpen && sidebarOpen) ? 'bg-gray-50 text-indigo-600' : '']">
+                        <div class="flex items-center gap-3">
+                            <i :class="['ph text-xl flex-shrink-0 transition-colors', menu.icon, (menu.isOpen && sidebarOpen) ? 'text-indigo-600' : 'text-gray-500 group-hover:text-indigo-600']"></i>
+                            <span class="text-sm font-medium whitespace-nowrap transition-opacity duration-200" x-show="sidebarOpen" x-transition:enter="transition ease-out duration-200" x-transition:enter-start="opacity-0" x-transition:enter-end="opacity-100" x-text="menu.name"></span>
+                        </div>
+                        <i class="ph ph-caret-right transition-transform duration-200 text-gray-400" x-show="sidebarOpen" :class="menu.isOpen ? 'rotate-90 text-indigo-600' : ''"></i>
+                        <div class="active-indicator" x-show="!sidebarOpen"></div>
+                        <div x-show="!sidebarOpen" class="absolute left-full ml-3 px-2.5 py-1.5 bg-gray-800 text-white text-xs rounded shadow-lg opacity-0 group-hover:opacity-100 pointer-events-none whitespace-nowrap z-50 transition-opacity duration-200" style="top:50%; transform:translateY(-50%)"><span x-text="menu.name"></span><div class="absolute left-0 top-1/2 -translate-x-1 -translate-y-1/2 border-4 border-transparent border-r-gray-800"></div></div>
+                    </button>
+                    <div x-show="menu.isOpen && sidebarOpen" x-collapse class="pl-10 pr-2 space-y-1 mt-1 overflow-hidden">
+                        <template x-for="sub in menu.items" :key="sub.name">
+                            <button @click="handleSubClick(sub, menu.name)" class="w-full text-left px-3 py-2 text-sm text-gray-500 rounded-md hover:text-indigo-600 hover:bg-indigo-50 transition-colors truncate flex items-center gap-2 group-sub"><span class="w-1.5 h-1.5 rounded-full bg-gray-300 group-sub-hover:bg-indigo-400 transition-colors"></span><span x-text="sub.name"></span></button>
+                        </template>
+                    </div>
+                </div>
+            </template>
+        </nav>
+        <div class="border-t border-gray-200 bg-gray-50 flex-shrink-0 transition-all duration-300" :class="sidebarOpen ? 'p-4' : 'p-4 flex flex-col items-center gap-4'">
+            <div x-show="sidebarOpen" class="flex items-center justify-between">
+                <div class="relative" x-data="{ open: false }">
+                    <button @click="open = !open" class="p-2 hover:bg-white hover:shadow-sm rounded-lg text-gray-500 transition-all" title="顯示模式"><i :class="isDark ? 'ph-moon' : 'ph-sun'" class="ph text-xl"></i></button>
+                    <div x-show="open" @click.outside="open = false" class="absolute bottom-full left-0 mb-2 w-32 bg-white border border-gray-200 rounded-lg shadow-xl overflow-hidden z-50">
+                        <div class="px-3 py-2 text-xs font-bold text-gray-400 bg-gray-50 border-b border-gray-100">顯示模式</div>
+                        <button @click="isDark = false; open = false" class="w-full text-left px-3 py-2 text-sm hover:bg-indigo-50 flex items-center gap-2 text-gray-700"><i class="ph ph-sun text-orange-500"></i> Light</button>
+                        <button @click="isDark = true; open = false" class="w-full text-left px-3 py-2 text-sm hover:bg-indigo-50 flex items-center gap-2 text-gray-700"><i class="ph ph-moon text-indigo-500"></i> Dark</button>
+                    </div>
+                </div>
+                <div class="text-right flex flex-col"><span class="text-xs font-bold text-gray-700 font-mono" x-text="currentTime"></span><span class="text-[10px] text-gray-400 scale-90 origin-right">(GMT+8)</span></div>
+            </div>
+            <div x-show="!sidebarOpen" class="flex flex-col gap-4 items-center relative group-footer">
+                <button @click="isDark = !isDark" class="text-gray-500 hover:text-indigo-600 transition-colors" title="切換模式"><i :class="isDark ? 'ph-moon' : 'ph-sun'" class="ph text-xl"></i></button>
+                <div class="relative group">
+                    <i class="ph ph-clock text-gray-400 hover:text-gray-600 cursor-default text-xl"></i>
+                    <div class="absolute left-full ml-3 bottom-0 px-2.5 py-1.5 bg-gray-900 text-white text-xs rounded shadow-lg opacity-0 group-hover:opacity-100 pointer-events-none whitespace-nowrap z-50 transition-opacity duration-200"><span x-text="'(GMT+8) ' + currentTime"></span><div class="absolute left-0 top-1/2 -translate-x-1 -translate-y-1/2 border-4 border-transparent border-r-gray-900"></div></div>
+                </div>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="flex-1 flex flex-col h-full overflow-hidden relative w-full">
+        
+        <!-- Header -->
+        <header class="h-16 bg-white border-b border-gray-200 flex justify-between items-center px-6 flex-shrink-0 z-30 shadow-sm">
+            <div class="flex items-center gap-4">
+                <button @click="sidebarOpen = true" class="lg:hidden text-gray-500 hover:text-indigo-600 focus:outline-none"><i class="ph ph-list text-2xl"></i></button>
+                <h1 class="text-xl font-bold text-gray-800 tracking-tight">焦點資訊</h1>
+            </div>
+            <div class="flex items-center gap-3 md:gap-5">
+                <div class="relative" x-data="{ open: false }" @click.outside="open = false">
+                    <button @click="open = !open" class="flex items-center justify-center h-9 px-3 gap-2 hover:bg-gray-100 rounded-full transition-all border border-transparent hover:border-gray-200">
+                        <span class="text-xl" x-text="currentLang.flag"></span><span class="text-sm font-medium text-gray-600 hidden md:block" x-text="currentLang.name"></span><i class="ph ph-caret-down text-gray-400 text-xs hidden md:block"></i>
+                    </button>
+                    <div x-show="open" x-transition.origin.top.right class="absolute right-0 top-11 w-32 bg-white rounded-xl shadow-xl border border-gray-100 py-1 z-50 overflow-hidden">
+                        <template x-for="l in languages" :key="l.code"><button @click="setLang(l); open=false" class="w-full text-left px-4 py-2.5 text-sm hover:bg-indigo-50 flex items-center justify-between group transition-colors"><div class="flex items-center gap-3"><span class="text-lg" x-text="l.flag"></span><span class="text-gray-700 group-hover:text-indigo-700" :class="currentLang.code === l.code ? 'font-bold' : ''" x-text="l.name"></span></div></button></template>
+                    </div>
+                </div>
+                <div class="h-6 w-px bg-gray-200"></div>
+                <div class="relative" x-data="{ open: false }" @click.outside="open = false">
+                    <button @click="open = !open" class="relative p-2 text-gray-500 hover:bg-gray-100 hover:text-indigo-600 rounded-full transition-colors">
+                        <i class="ph ph-bell text-xl"></i><span class="absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-red-500 rounded-full border-2 border-white shadow-sm"></span>
+                    </button>
+                    <div x-show="open" x-transition.origin.top.right class="absolute right-0 top-12 w-80 bg-white rounded-xl shadow-xl border border-gray-100 py-2 z-50">
+                        <div class="px-4 py-2 border-b border-gray-100 flex justify-between items-center"><span class="font-bold text-gray-800">通知中心</span><span class="text-xs text-indigo-600 cursor-pointer hover:underline">全部已讀</span></div>
+                        <div class="max-h-[320px] overflow-y-auto custom-scroll">
+                            <div class="px-4 py-2 text-[10px] font-bold text-gray-400 bg-gray-50 uppercase tracking-wider">未讀訊息 (2)</div>
+                            <div class="px-4 py-3 bg-yellow-50 hover:bg-yellow-100 border-b border-gray-100 border-l-4 border-l-red-500 cursor-pointer transition-colors group">
+                                <div class="flex justify-between items-start"><p class="text-sm font-bold text-gray-900 group-hover:text-indigo-600 transition-colors">⚠️ 【 即將流失 】</p><span class="w-2 h-2 rounded-full bg-red-500"></span></div>
+                                <p class="text-xs font-bold text-gray-700 mt-1 line-clamp-2">5 名玩家已無活動，請立即巡檢關懷</p><p class="text-[10px] text-gray-500 mt-1.5 font-medium">2025/11/28 12:00:00</p>
+                            </div>
+                            <div class="px-4 py-3 bg-yellow-50 hover:bg-yellow-100 border-b border-gray-100 border-l-4 border-l-red-500 cursor-pointer transition-colors">
+                                <p class="text-sm font-bold text-gray-900">‼️ 【 流量異常 】</p><p class="text-xs font-bold text-gray-700 mt-1">登入頻率進入高峰</p><p class="text-[10px] text-gray-500 mt-1.5 font-medium">2025/11/28 20:45:37</p>
+                            </div>
+                            <div class="px-4 py-2 text-[10px] font-bold text-gray-400 bg-gray-50 uppercase tracking-wider">近期通知</div>
+                            <div class="px-4 py-3 hover:bg-gray-50 cursor-pointer border-b border-gray-50 flex gap-3 items-start opacity-75">
+                                <div class="bg-blue-100 text-blue-600 rounded-full p-1 flex-shrink-0"><i class="ph-fill ph-wrench"></i></div>
+                                <div><p class="text-sm font-medium text-gray-700">✅ 系統維護完成</p><p class="text-[10px] text-gray-400 mt-1">2025/11/27 04:00:00</p></div>
+                            </div>
+                            <div class="px-4 py-3 hover:bg-gray-50 cursor-pointer border-b border-gray-50 flex gap-3 items-start opacity-75">
+                                <div class="bg-yellow-100 text-yellow-600 rounded-full p-1 flex-shrink-0"><i class="ph-fill ph-crown"></i></div>
+                                <div><p class="text-sm font-medium text-gray-700">💰 大額提領通知</p><p class="text-[10px] text-gray-400 mt-1">2025/11/26 15:30:00</p></div>
+                            </div>
+                            <div class="px-4 py-3 hover:bg-gray-50 cursor-pointer border-b border-gray-50 flex gap-3 items-start opacity-75">
+                                <div class="bg-green-100 text-green-600 rounded-full p-1 flex-shrink-0"><i class="ph-fill ph-game-controller"></i></div>
+                                <div><p class="text-sm font-medium text-gray-700">ℹ️ 新遊戲上架：戰神賽特</p><p class="text-[10px] text-gray-400 mt-1">2025/11/25 10:00:00</p></div>
+                            </div>
+                        </div>
+                        <div class="px-4 py-2 border-t border-gray-100 text-center"><button class="text-xs text-gray-500 hover:text-indigo-600 font-medium">查看所有通知</button></div>
+                    </div>
+                </div>
+                <div class="relative" x-data="{ open: false }" @click.outside="open = false">
+                    <button @click="open = !open" class="flex items-center gap-2 hover:bg-gray-100 p-1 pr-2 rounded-full transition-colors border border-transparent hover:border-gray-200">
+                        <div class="w-8 h-8 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white font-bold text-sm shadow-sm">Y</div><span class="text-sm font-medium text-gray-700 hidden md:block">Yvonne</span><i class="ph ph-caret-down text-gray-400 text-xs hidden md:block"></i>
+                    </button>
+                    <div x-show="open" x-transition.origin.top.right class="absolute right-0 top-12 w-48 bg-white rounded-xl shadow-xl border border-gray-100 py-1 z-50">
+                        <div class="px-4 py-3 border-b border-gray-50"><p class="text-sm font-bold text-gray-800">Yvonne Chen</p><p class="text-xs text-gray-500">Admin</p></div>
+                        <a href="#" class="block px-4 py-2 text-sm text-gray-700 hover:bg-indigo-50 hover:text-indigo-600 transition-colors"><i class="ph ph-user mr-2"></i>用戶資訊</a>
+                        <div class="border-t border-gray-100 my-1"></div>
+                        <a href="#" class="block px-4 py-2 text-sm text-red-600 hover:bg-red-50 transition-colors"><i class="ph ph-sign-out mr-2"></i>登出</a>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <!-- Dashboard Content (Merged Grid Layout) -->
+        <div class="flex-1 overflow-auto bg-slate-50 p-6">
+            <div class="max-w-[1600px] mx-auto space-y-6 pb-10">
+                
+                <!-- 1. 今日焦點 -->
+                <section class="mb-6">
+                    <h2 class="text-lg font-bold mb-4 flex items-center gap-2"><i class="fas fa-chart-line text-blue-500"></i> 今日焦點</h2>
+                    <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 md:gap-4" id="kpi-container"></div>
+                </section>
+
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
+                    <!-- 2. 金幣流向 -->
+                    <div class="lg:col-span-2 bg-white p-4 md:p-5 rounded-lg card-shadow">
+                        <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-4 gap-4">
+                            <div class="flex flex-col md:flex-row items-start md:items-center gap-2">
+                                <h3 class="font-bold text-lg border-l-4 border-blue-600 pl-3 whitespace-nowrap">金幣流向</h3>
+                                <div class="bg-gray-100 rounded-lg p-1 flex text-xs whitespace-nowrap">
+                                    <button id="view-overview" class="tab-btn tab-btn-active" onclick="switchMoneyView('overview')"><i class="fas fa-chart-line md:mr-1"></i> <span class="hidden md:inline">財務</span>總覽</button>
+                                    <button id="view-source" class="tab-btn tab-btn-inactive" onclick="switchMoneyView('source')"><i class="fas fa-wallet md:mr-1"></i> <span class="hidden md:inline">支付</span>來源</button>
+                                </div>
+                            </div>
+                            <div class="flex items-center gap-3 self-end md:self-auto">
+                                <div class="flex items-center gap-2"><span class="text-xs text-gray-500">前期</span><label class="toggle-wrapper"><input type="checkbox" id="money-compare-toggle" class="toggle-checkbox" onchange="toggleMoneyCompare()"><span class="toggle-track"></span></label></div>
+                                <div class="relative"><div id="date-display-layer" class="date-style-mobile">近 7 日</div><select id="money-date-select" class="absolute inset-0 opacity-0 w-full h-full cursor-pointer" onchange="handleDateChange(this.value)"><option value="7" selected>近 7 日</option><option value="15">近 15 日</option><option value="30">近 30 日</option></select></div>
+                            </div>
+                        </div>
+                        <div id="chart-money-flow" class="w-full h-[300px] md:h-[350px]"></div>
+                    </div>
+
+                    <!-- 3. 即時榜單 -->
+                    <div class="lg:col-span-1 bg-white p-4 md:p-5 rounded-lg card-shadow flex flex-col">
+                        <div class="flex flex-row justify-between items-center mb-4 gap-2">
+                            <h3 class="font-bold text-lg border-l-4 border-yellow-500 pl-3 whitespace-nowrap">即時榜單</h3>
+                            <div class="flex gap-1 bg-gray-100 p-1 rounded-full text-xs">
+                                <button id="rank-score" class="switch-btn btn-blue active" onclick="switchRank('score')">單局</button>
+                                <button id="rank-multi" class="switch-btn switch-btn-inactive" onclick="switchRank('multi')">倍率</button>
+                                <button id="rank-rich" class="switch-btn switch-btn-inactive" onclick="switchRank('rich')">富豪</button>
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-[10%_35%_25%_15%_15%] text-xs text-gray-500 pb-2 border-b font-bold text-center" id="rank-header"><span>#</span><span class="text-left pl-2">玩家/遊戲</span><span id="col-2">贏分</span><span id="col-3">倍率</span><span>趨勢</span></div>
+                        <div class="marquee-container mt-2 flex-grow" id="ranking-container"><div id="ranking-list"></div></div>
+                    </div>
+                </div>
+
+                <!-- 核心合併 Grid: 6 塊 -->
+                <div class="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6 mb-10">
+                    
+                    <!-- 4. 熱門遊戲 -->
+                    <div class="bg-white p-4 md:p-5 rounded-lg card-shadow col-span-1" id="game-card-main">
+                        <div class="flex justify-between items-center mb-4">
+                            <div class="flex items-center gap-2"><h3 class="font-bold text-lg border-l-4 border-green-500 pl-3 whitespace-nowrap">熱門遊戲</h3><span class="text-xs text-gray-400">(近 30 日)</span></div>
+                            <div class="flex gap-1 bg-gray-100 p-1 rounded-full"><button id="btn-winRate" class="switch-btn btn-green active" onclick="updateGameChart('winRate')">贏分率</button><button id="btn-betCount" class="switch-btn switch-btn-inactive" onclick="updateGameChart('betCount')">注單量</button></div>
+                        </div>
+                        <div id="chart-game-main" style="width: 100%; height: 320px;"></div>
+                    </div>
+
+                    <!-- 5. 登入紀錄 -->
+                    <div class="bg-white p-4 md:p-5 rounded-lg card-shadow col-span-1">
+                        <div class="flex flex-row justify-between items-center mb-4 gap-2">
+                            <h3 class="font-bold text-lg border-l-4 border-purple-500 pl-3 whitespace-nowrap">登入紀錄</h3>
+                            <div class="flex items-center gap-3">
+                                <div class="flex items-center gap-2"><span class="text-xs text-gray-400 hidden md:inline">前期</span><label class="toggle-wrapper"><input type="checkbox" id="compare-toggle" class="toggle-checkbox" onchange="toggleLoginCompare()"><span class="toggle-track"></span></label></div>
+                                <div class="flex gap-1 bg-gray-100 p-1 rounded-full"><button id="btn-device" class="switch-btn btn-purple active" onclick="switchLoginType('device')">裝置</button><button id="btn-source" class="switch-btn switch-btn-inactive" onclick="switchLoginType('source')">來源</button></div>
+                            </div>
+                        </div>
+                        <div id="chart-login" style="width: 100%; height: 320px;"></div>
+                    </div>
+
+                    <!-- 6. 風險警示 -->
+                    <div class="bg-white p-4 md:p-5 rounded-lg card-shadow col-span-1 flex flex-col h-auto">
+                        <div class="flex justify-between items-center mb-4 flex-shrink-0"><h3 class="font-bold text-lg border-l-4 border-red-600 pl-3">風險警示</h3><div class="flex items-center gap-2 bg-green-50 px-2 py-1 rounded-full border border-green-100"><div class="pulse-dot"></div><span class="text-xs text-green-600 font-bold hidden md:inline">系統監控中</span><span class="text-xs text-green-600 font-bold md:hidden">監控中</span></div></div>
+                        <div class="grid grid-cols-3 gap-2 mb-4 flex-shrink-0">
+                            <div class="bg-red-50 p-2 rounded border border-red-100 text-center"><div class="text-red-500 text-lg"><i class="fas fa-exclamation-triangle"></i></div><div class="text-[10px] md:text-xs text-gray-500 mt-1">異常押注</div><div class="text-sm font-bold text-red-600">3</div></div>
+                            <div class="bg-yellow-50 p-2 rounded border border-yellow-100 text-center"><div class="text-yellow-500 text-lg"><i class="fas fa-bolt"></i></div><div class="text-[10px] md:text-xs text-gray-500 mt-1">頻繁中獎</div><div class="text-sm font-bold text-yellow-600">5</div></div>
+                            <div class="bg-blue-50 p-2 rounded border border-blue-100 text-center"><div class="text-blue-500 text-lg"><i class="fas fa-coins"></i></div><div class="text-[10px] md:text-xs text-gray-500 mt-1">金幣異常</div><div class="text-sm font-bold text-blue-600">0</div></div>
+                        </div>
+                        <div class="text-xs text-gray-400 mb-2 flex-shrink-0 bg-white z-10">即時監控紀錄</div>
+                        <div class="overflow-y-auto custom-scroll pr-1" style="max-height: 200px;"><div class="space-y-2 pb-2" id="risk-list-container"></div></div>
+                    </div>
+
+                    <!-- 7. 餘額分布 -->
+                    <div class="bg-white p-4 md:p-5 rounded-lg card-shadow col-span-1">
+                        <div class="flex justify-between items-start mb-4">
+                            <div class="flex flex-col md:flex-row items-start md:items-center gap-2">
+                                <h3 class="font-bold text-lg border-l-4 border-orange-500 pl-3 whitespace-nowrap">餘額分布</h3>
+                                <div class="bg-gray-100 rounded-lg p-1 flex text-xs whitespace-nowrap"><button id="bal-count" class="tab-btn tab-btn-orange-active" onclick="switchBalance('count')">人數</button><button id="bal-percent" class="tab-btn tab-btn-inactive" onclick="switchBalance('percent')">佔比</button></div>
+                            </div>
+                            <div class="flex flex-col items-end gap-2">
+                                <div class="flex items-center gap-2 justify-end"><div class="flex items-center gap-1"><span class="text-xs text-gray-400">前期</span><label class="toggle-wrapper"><input type="checkbox" id="bal-compare-toggle" class="toggle-checkbox" onchange="toggleBalanceCompare()"><span class="toggle-track"></span></label></div><select class="text-xs border rounded p-1 text-gray-600 bg-white focus:outline-none" onchange="renderBalanceChart()"><option>今日</option><option>本週</option><option>本月</option></select></div>
+                                <div class="relative"><button onclick="toggleVipDropdown(event)" class="text-xs border rounded p-1 bg-white text-gray-600 flex items-center gap-1 w-24 justify-between"><span id="vip-btn-text">全部 VIP</span> <i class="fas fa-chevron-down text-[10px]"></i></button><div id="vip-dropdown" class="vip-dropdown-content custom-scroll"><div class="vip-option font-bold border-b bg-gray-50"><label class="flex items-center gap-2 w-full cursor-pointer"><input type="checkbox" id="vip-all" checked onchange="toggleAllVip(this)"> 全部</label></div><div id="vip-list-container"></div></div></div>
+                            </div>
+                        </div>
+                        <div id="chart-balance" style="width: 100%; height: 300px;"></div>
+                    </div>
+
+                    <!-- 8. 轉化率 -->
+                    <div class="bg-white p-4 md:p-5 rounded-lg card-shadow col-span-1">
+                        <div class="flex flex-row justify-between items-center mb-4 gap-2">
+                            <h3 class="font-bold text-lg border-l-4 border-pink-500 pl-3 whitespace-nowrap">轉化率</h3>
+                            <div class="flex gap-1 bg-gray-100 p-1 rounded-full"><button id="conv-active" class="switch-btn btn-pink active" title="每日總押注 / 每日登入 (人均押注)" onclick="switchConversion('active')">活躍</button><button id="conv-valid" class="switch-btn switch-btn-inactive" title="每日總儲值 / 每日登入 (人均貢獻)" onclick="switchConversion('valid')">有效</button></div>
+                        </div>
+                        <div id="chart-conversion" style="width: 100%; height: 300px;"></div>
+                    </div>
+
+                    <!-- 9. 留存率 -->
+                    <div class="bg-white p-4 md:p-5 rounded-lg card-shadow relative col-span-1">
+                        <h3 class="font-bold text-lg border-l-4 border-red-500 pl-3 mb-4">留存率</h3>
+                        <div id="chart-retention" style="width: 100%; height: 300px;"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- JS Logic -->
+    <script>
+        function appData() {
+            return {
+                isDark: false, sidebarOpen: false, toasts: [], currentTime: '',
+                languages: [ { code: 'tw', name: '繁中', flag: '🇹🇼' }, { code: 'cn', name: '简中', flag: '🇨🇳' }, { code: 'en', name: 'EN', flag: '🇺🇸' }, { code: 'vn', name: 'VN', flag: '🇻🇳' }, { code: 'th', name: 'TH', flag: '🇹🇭' } ],
+                currentLang: { code: 'tw', name: '繁中', flag: '🇹🇼' },
+                menuItems: [
+                    { name: '報表管理', icon: 'ph-chart-bar', isOpen: false, items: [{name: '交收報表'}, {name: '玩家分析', dev: true}] },
+                    { name: '紀錄管理', icon: 'ph-clipboard-text', isOpen: false, items: [{name: '押注紀錄'}, {name: '登入紀錄', dev: true}, {name: '異動紀錄', dev: true}, {name: 'VIP 階級紀錄'}] },
+                    { name: '財務管理', icon: 'ph-currency-circle-dollar', isOpen: false, items: [{name: '儲值紀錄'}, {name: '交易紀錄'}, {name: '代幣異常紀錄', dev: true}] },
+                    { name: '設定管理', icon: 'ph-gear', isOpen: false, items: [{name: '系統設定'}, {name: 'VIP 階級'}] },
+                    { name: '客端管理', icon: 'ph-megaphone', isOpen: false, items: [{name: '跑馬燈公告'}, {name: '輪播廣告', dev: true}, {name: '優惠活動'}] },
+                    { name: '活動管理', icon: 'ph-gift', isOpen: false, items: [{name: '簽到有禮', dev: true}] },
+                    { name: '遊戲管理', icon: 'ph-game-controller', isOpen: false, items: [{name: '遊戲設定'}, {name: '遊戲曝光'}] },
+                    { name: '儲值管理', icon: 'ph-credit-card', isOpen: false, items: [{name: '金流設定'}, {name: '金流商戶'}, {name: '儲值優惠'}] },
+                    { name: '會員管理', icon: 'ph-users', isOpen: false, items: [{name: '會員列表'}] },
+                    { name: '用戶管理', icon: 'ph-user-gear', isOpen: false, items: [{name: '用戶列表'}, {name: '用戶角色'}] },
+                ],
+                init() { this.updateClock(); setInterval(() => this.updateClock(), 1000); window.addEventListener('resize', () => { if(window.innerWidth < 1024) this.sidebarOpen = false; }); },
+                updateClock() { this.currentTime = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' }); },
+                toggleSidebar() { this.sidebarOpen = !this.sidebarOpen; setTimeout(() => { window.dispatchEvent(new Event('resize')); }, 350); },
+                toggleMenu(index) { if (!this.sidebarOpen) { this.sidebarOpen = true; setTimeout(() => { this.menuItems.forEach((m, i) => m.isOpen = i === index); }, 150); } else { this.menuItems[index].isOpen = !this.menuItems[index].isOpen; } },
+                handleSubClick(item, parentName) { if (item.dev) { this.addToast({ message: '功能開發中' }); } else { if(window.innerWidth < 1024) this.sidebarOpen = false; } },
+                setLang(langObj) { this.currentLang = langObj; },
+                addToast(data) { const id = Date.now(); this.toasts.push({ id, message: data.message, visible: true }); setTimeout(() => { this.toasts = this.toasts.filter(t => t.id !== id); }, 3000); }
+            }
+        }
+
+        function toggleNotification(e){document.getElementById('notification-dropdown').classList.toggle('hidden');e.stopPropagation();}
+        function closeAllDropdowns(e){
+            if(!e.target.closest('#notification-dropdown')&&!e.target.closest('.fa-bell')) document.getElementById('notification-dropdown').classList.add('hidden');
+            if(!e.target.closest('.vip-dropdown-content')&&!e.target.closest('button[onclick^="toggleVip"]')) document.getElementById('vip-dropdown').classList.remove('show');
+        }
+        function toggleVipDropdown(e){e.stopPropagation();document.getElementById('vip-dropdown').classList.toggle('show');}
+        const vipContainer=document.getElementById('vip-list-container');
+        for(let i=1;i<=10;i++)vipContainer.innerHTML+=`<div class="vip-option"><label class="flex items-center gap-2 w-full cursor-pointer"><input type="checkbox" class="vip-check" value="${i}" onchange="updateVipBtn()"> VIP ${i}</label></div>`;
+        function toggleAllVip(s){document.querySelectorAll('.vip-check').forEach(c=>c.checked=s.checked);updateVipBtn();}
+        function updateVipBtn(){
+            const c=document.querySelectorAll('.vip-check'),n=Array.from(c).filter(x=>x.checked).length;
+            document.getElementById('vip-all').checked=(n===10);
+            document.getElementById('vip-btn-text').innerText=(n===10)?'全部 VIP':(n===0?'無選擇':`已選 ${n}`);
+            renderBalanceChart();
+        }
+
+        const kpiData = [
+            { title: '註冊人數', val: '1,204', trend: 12.5, icon: 'fa-user-plus', color: 'blue' },
+            { title: '在線人數', val: '8,540', trend: 5.2, icon: 'fa-users', color: 'indigo' },
+            { title: '總損益', val: '-45,000', trend: -2.4, icon: 'fa-balance-scale', color: 'green' },
+            { title: '儲值總額', val: '2.1M', trend: 15.3, icon: 'fa-coins', color: 'red' },
+            { title: '獎金派送', val: '890k', trend: 8.1, icon: 'fa-gifts', color: 'pink' },
+            { title: '大獎發出', val: '3', trend: 0, icon: 'fa-trophy', color: 'yellow' }
+        ];
+        const moneyTypes = ['總損益', '儲值總額', '獎金派送', '大獎發出']; 
+        const kpiContainer = document.getElementById('kpi-container');
+        let kpiHtml = '';
+        kpiData.forEach(item => {
+            let trendHtml = item.trend === 0 
+                ? `<span class="text-gray-800 font-bold flex items-center gap-1"><i class="fas fa-minus"></i> 0%</span>`
+                : `<span class="${item.trend > 0 ? 'text-green-500' : 'text-red-500'} font-semibold flex items-center gap-1"><i class="fas ${item.trend > 0 ? 'fa-arrow-up' : 'fa-arrow-down'}"></i> ${Math.abs(item.trend)}%</span>`;
+            let displayVal = item.val;
+            if (moneyTypes.includes(item.title)) {
+                if (String(displayVal).startsWith('-')) displayVal = '-$' + String(displayVal).slice(1);
+                else displayVal = '$' + displayVal;
+            }
+            kpiHtml += `<div class="bg-white p-3 md:p-4 rounded-lg card-shadow border-l-4 border-${item.color}-500"><div class="flex justify-between items-start"><div class="text-gray-500 text-xs md:text-sm font-medium truncate">${item.title}</div><div class="hidden md:block p-2 bg-${item.color}-50 rounded-full text-${item.color}-500"><i class="fas ${item.icon}"></i></div></div><div class="text-xl md:text-2xl font-bold my-1 text-gray-800">${displayVal}</div><div class="text-xs flex items-center gap-1 mt-1">${trendHtml}</div></div>`;
+        });
+        kpiContainer.innerHTML = kpiHtml;
+
+        const gameList = ['大過年', '西部風雲', '魔豆', '淘金樂', '羅賓漢', '大過年2', '蜜糖爆擊1', '蜜糖爆擊2', '大過年路路發', '奧丁之寶', '多牛多財', '阿波羅', '逛夜市2', '金錢豹', '豪華金錢豹', '財富連連 3X3', '神燈金靈', '合成與魔法', '至尊王牌'];
+        function generateDates(d){const a=[],t=new Date();for(let i=d-1;i>=0;i--){const x=new Date();x.setDate(t.getDate()-i);a.push((x.getMonth()+1)+'/'+x.getDate());}return a;}
+        
+        // 2. Money Flow
+        const chartMoney = echarts.init(document.getElementById('chart-money-flow'));
+        let moneyState = { view: 'overview', days: 7, isComparing: false };
+        let moneyDates = generateDates(7);
+        function getMoneyData(days,type){ const rand=(min,max)=>Array.from({length:days},()=>Math.floor(Math.random()*(max-min)+min)); if(type==='overview'){ const i=rand(15,25),e=rand(10,18),n=i.map((v,x)=>Math.round((v-e[x])*10)/10); const pi=rand(12,22),pe=rand(8,15),pn=pi.map((v,x)=>Math.round((v-pe[x])*10)/10); return{current:{income:i,expense:e,net:n},prev:{income:pi,expense:pe,net:pn}}; }else{ const k=['ATM','Credit','E-Pay','Points','CVS'],c={},p={}; k.forEach(key=>{c[key]=rand(100,300);p[key]=rand(80,250);}); return{current:c,prev:p}; }}
+        function renderMoneyChart(){ 
+            moneyDates=generateDates(moneyState.days); 
+            const option={tooltip:{trigger:'axis'},grid:{left:'3%',right:'4%',bottom:'3%',containLabel:true},xAxis:{type:'category',data:moneyDates},yAxis:[{type:'value',name:'金額'}]}; 
+            if(moneyState.view==='overview'){ 
+                const d=getMoneyData(moneyState.days,'overview'); const s=[{name:'總收入',type:'bar',data:d.current.income,itemStyle:{color:'#3b82f6'}},{name:'總支出',type:'bar',data:d.current.expense,itemStyle:{color:'#ef4444'}},{name:'淨利',type:'line',data:d.current.net,itemStyle:{color:'#10b981'},smooth:true}]; 
+                if(moneyState.isComparing){ 
+                    option.legend={data:['總收入','總支出','淨利','總收入(前期)','總支出(前期)','淨利(前期)'],type:'scroll',left:'left',right:10}; 
+                    s.push({name:'總收入(前期)',type:'bar',data:d.prev.income,itemStyle:{color:'#93c5fd',opacity:0.4},barGap:'20%'},{name:'總支出(前期)',type:'bar',data:d.prev.expense,itemStyle:{color:'#fca5a5',opacity:0.4}},{name:'淨利(前期)',type:'line',data:d.prev.net,itemStyle:{color:'#6ee7b7'},lineStyle:{width:2,type:'dashed'},smooth:true}); 
+                }else{ option.legend={data:['總收入','總支出','淨利']}; } option.series=s; 
+            }else{ 
+                const d=getMoneyData(moneyState.days,'source'); const k=['ATM','Credit','E-Pay','Points','CVS']; const s=[]; 
+                k.forEach((key,i)=>{ const c=['#6366f1','#ec4899','#f59e0b','#10b981','#64748b']; s.push({name:key,type:'bar',stack:'current',data:d.current[key],itemStyle:{color:c[i]}}); }); 
+                if(moneyState.isComparing){ k.forEach((key,i)=>{ const c=['#6366f1','#ec4899','#f59e0b','#10b981','#64748b']; s.push({name:key+'(前期)',type:'bar',stack:'prev',barGap:'20%',data:d.prev[key],itemStyle:{color:c[i],opacity:0.3,decal:{symbol:'rect',rotation:Math.PI/4,color:'rgba(0,0,0,0.2)'}}}); }); } 
+                option.legend={type:'scroll',data:moneyState.isComparing?[...k,...k.map(n=>n+'(前期)')]:k}; option.series=s; 
+            } 
+            chartMoney.clear(); chartMoney.setOption(option); 
+        }
+        function switchMoneyView(v){moneyState.view=v;document.getElementById('view-overview').className=v==='overview'?'tab-btn tab-btn-active':'tab-btn tab-btn-inactive';document.getElementById('view-source').className=v==='source'?'tab-btn tab-btn-active':'tab-btn tab-btn-inactive';renderMoneyChart();}
+        function toggleMoneyCompare(){moneyState.isComparing=document.getElementById('money-compare-toggle').checked;renderMoneyChart();}
+        function handleDateChange(v){
+            moneyState.days=parseInt(v);
+            const txt = window.innerWidth >= 768 ? "近 "+v+" 日" : v;
+            document.getElementById('date-display-layer').innerText = txt;
+            renderMoneyChart();
+        }
+        handleDateChange(7);
+
+        // 3. Rank
+        const rankingContainer=document.getElementById('ranking-container'); const rankingList=document.getElementById('ranking-list');
+        const rankHeaderCol2=document.getElementById('col-2'); const rankHeaderCol3=document.getElementById('col-3');
+        const rankDB={score:[{n:'SkyWalker',g:gameList[0],v1:'50,000',v2:'500x',t:'up'},{n:'BigBoss',g:gameList[1],v1:'42,000',v2:'120x',t:'up'},{n:'LuckyDog',g:gameList[2],v1:'31,000',v2:'80x',t:'down'}],multi:[{n:'SuperMan',g:gameList[10],v1:'5000x',v2:'$5k',t:'up'}],rich:[{n:'RichUncle',g:'VIP 10',v1:'$99M',v2:'Lv.10',t:'same'}]};
+        for(let k in rankDB) { while(rankDB[k].length<10) rankDB[k]=rankDB[k].concat(rankDB[k]); }
+        let scrollInterval; function startAutoScroll(){ if(scrollInterval) clearInterval(scrollInterval); scrollInterval=setInterval(()=>{ if(rankingContainer.scrollTop+rankingContainer.clientHeight>=rankingContainer.scrollHeight-1){rankingContainer.scrollTop=0;}else{rankingContainer.scrollTop+=1;} },50); }
+        function stopAutoScroll(){clearInterval(scrollInterval);}
+        rankingContainer.addEventListener('mouseenter',stopAutoScroll); rankingContainer.addEventListener('mouseleave',startAutoScroll);
+        function switchRank(type){
+            ['score','multi','rich'].forEach(t=>document.getElementById(`rank-${t}`).className=(t===type)?'switch-btn btn-blue active':'switch-btn switch-btn-inactive');
+            if(type==='score'){rankHeaderCol2.innerText='贏分';rankHeaderCol3.innerText='倍率';}else if(type==='multi'){rankHeaderCol2.innerText='倍率';rankHeaderCol3.innerText='贏分';}else{rankHeaderCol2.innerText='總資產';rankHeaderCol3.innerText='等級';}
+            const data=rankDB[type]; rankingList.innerHTML=''; 
+            data.forEach((item,i)=>{ const r=(i%data.length)+1; let icon=item.t==='up'?'caret-up text-red-500':(item.t==='down'?'caret-down text-green-500':'minus text-gray-300'); let rc=r===1?'rank-1':(r===2?'rank-2':(r===3?'rank-3':'rank-other')); let dV1=item.v1; if(type==='score')dV1='$'+item.v1; rankingList.innerHTML+=`<div class="grid grid-cols-[10%_35%_25%_15%_15%] py-3 border-b text-sm items-center text-center"><div><span class="rank-badge ${rc}">${r}</span></div><div class="text-left pl-2 overflow-hidden"><div class="font-bold truncate">${item.n}</div><div class="text-xs text-gray-400 truncate">${item.g}</div></div><div class="text-yellow-600 font-bold">${dV1}</div><div class="bg-gray-100 rounded px-1 text-xs mx-auto w-fit">${item.v2}</div><div><i class="fas fa-${icon}"></i></div></div>`; });
+            rankingContainer.scrollTop=0; startAutoScroll();
+        }
+        switchRank('score');
+
+        // 4. Login
+        const chartLogin = echarts.init(document.getElementById('chart-login'));
+        const loginDates = generateDates(7);
+        let loginState = { type: 'device', isComparing: false };
+        const loginData = { device: { keys: ['PC', 'iOS', 'Android', 'Other'], colors: ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6'], current: { 'PC': [150,200,180,220,250,300,320], 'iOS': [120,130,110,140,160,200,210], 'Android': [220,210,230,250,280,310,330], 'Other': [20,15,30,10,25,20,15] }, prev: { 'PC': [130,190,170,200,230,280,300], 'iOS': [100,120,100,130,140,180,190], 'Android': [200,190,210,230,260,290,300], 'Other': [15,10,25,15,20,15,10] } }, source: { keys: ['Line', 'FB', 'TV', 'Youtube', '公車', '計程車', '廣告'], colors: ['#06c755', '#1877f2', '#64748b', '#ff0000', '#f59e0b', '#fbbf24', '#8b5cf6'], current: { 'Line': [300,320,310,350,400,450,480], 'FB': [150,160,140,180,200,220,210], 'TV': [50,50,60,55,70,80,60], 'Youtube': [100,120,110,130,150,180,200], '公車': [20,25,20,30,35,40,35], '計程車': [15,10,15,20,18,25,20], '廣告': [80,90,85,100,120,110,130] }, prev: { 'Line': [280,300,290,330,380,420,450], 'FB': [130,150,130,160,180,200,190], 'TV': [40,45,50,50,60,70,50], 'Youtube': [90,100,100,120,140,160,180], '公車': [15,20,15,25,30,35,30], '計程車': [10,8,12,15,15,20,15], '廣告': [70,80,75,90,100,100,110] } } };
+        function switchLoginType(t) { loginState.type = t; document.getElementById('btn-device').className = t==='device'?'switch-btn btn-purple active':'switch-btn switch-btn-inactive'; document.getElementById('btn-source').className = t==='source'?'switch-btn btn-purple active':'switch-btn switch-btn-inactive'; renderLoginChart(); }
+        function toggleLoginCompare() { loginState.isComparing = document.getElementById('compare-toggle').checked; renderLoginChart(); }
+        function renderLoginChart() { const d = loginData[loginState.type]; const s = []; d.keys.forEach((k,i)=>{ s.push({name:k,type:'bar',stack:'cur',data:d.current[k],itemStyle:{color:d.colors[i]}}); if(loginState.isComparing){ s.push({name:k+'(前期)',type:'bar',stack:'prev',barGap:'20%',data:d.prev[k],itemStyle:{color:d.colors[i],opacity:0.4,decal:{symbol:'rect',rotation:Math.PI/4,color:'rgba(0,0,0,0.3)'}}}); } }); chartLogin.setOption({tooltip:{trigger:'axis',axisPointer:{type:'shadow'}},legend:{type:'scroll',bottom:0,data:d.keys},grid:{left:'3%',right:'4%',bottom:'15%',top:'10%',containLabel:true},xAxis:{type:'category',data:loginDates},yAxis:{type:'value'},series:s},true); }
+        renderLoginChart();
+
+        // 5. Hot Games
+        const chartGameMain = echarts.init(document.getElementById('chart-game-main'));
+        const allGamesData = gameList.map(g => ({ name: g, value: Math.floor(Math.random() * 50000) + 5000, winRate: (90 + Math.random() * 9).toFixed(1) }));
+        function getPieOption() { const d=[...allGamesData].sort((a,b)=>b.value-a.value); const top8=d.slice(0,8); const others=d.slice(8).reduce((s,i)=>s+i.value,0); const pieData=[...top8]; if(others>0) pieData.push({name:'其他',value:others,itemStyle:{color:'#d1d5db'}}); return { tooltip:{trigger:'item',formatter:p=>`${p.name}: ${p.value.toLocaleString()} (${p.percent}%)`}, title:{text:'注單',left:'center',top:'45%',textStyle:{fontSize:20,color:'#333'}}, legend:{bottom:0,left:'center',type:'scroll'}, series:[{type:'pie',radius:['40%','65%'],center:['50%','50%'],label:{show:true,formatter:'{b}: {d}%'},data:pieData}] }; }
+        function getBarOption() { const d=[...allGamesData].sort((a,b)=>b.winRate-a.winRate).slice(0,8); return { title:{text:'贏分率',left:'center'}, tooltip:{trigger:'axis'}, grid:{left:'3%',right:'12%',bottom:'3%',top:'15%',containLabel:true}, xAxis:{type:'value',max:100}, yAxis:{type:'category',data:d.map(i=>i.name),inverse:true}, series:[{type:'bar',data:d.map(i=>i.winRate),itemStyle:{color:new echarts.graphic.LinearGradient(0,0,1,0,[{offset:0,color:'#83bff6'},{offset:1,color:'#188df0'}])},label:{show:true,position:'right',formatter:'{c}%'}}] }; }
+        updateGameChart('winRate');
+        function updateGameChart(t) { document.getElementById('btn-winRate').className=t==='winRate'?'switch-btn btn-green active':'switch-btn switch-btn-inactive'; document.getElementById('btn-betCount').className=t==='betCount'?'switch-btn btn-green active':'switch-btn switch-btn-inactive'; chartGameMain.clear(); chartGameMain.setOption(t==='winRate'?getBarOption():getPieOption()); }
+        window.addEventListener('resize', () => { chartMoney.resize(); chartLogin.resize(); chartGameMain.resize(); chartBalance.resize(); chartConversion.resize(); chartRetention.resize(); if (window.innerWidth < 1280 && window.innerWidth >= 1024) updateGameChart('winRate'); handleDateChange(document.getElementById('money-date-select').value); });
+
+        // 6. Risk List
+        const riskContainer = document.getElementById('risk-list-container');
+        riskContainer.innerHTML = `
+            <div class="flex justify-between p-2 bg-gray-50 rounded border-l-2 border-red-500 hover:bg-red-50"><div><div class="font-bold text-xs text-gray-700">SkyWalker</div><div class="text-[10px] text-gray-500">單筆 > 50k</div></div><span class="text-[10px] text-gray-400">13:45</span></div>
+            <div class="flex justify-between p-2 bg-gray-50 rounded border-l-2 border-yellow-500 hover:bg-yellow-50"><div><div class="font-bold text-xs text-gray-700">BigBoss</div><div class="text-[10px] text-gray-500">3次大獎</div></div><span class="text-[10px] text-gray-400">13:42</span></div>
+            <div class="flex justify-between p-2 bg-gray-50 rounded border-l-2 border-red-500 hover:bg-red-50"><div><div class="font-bold text-xs text-gray-700">Guest_992</div><div class="text-[10px] text-gray-500">單筆 > 100k</div></div><span class="text-[10px] text-gray-400">13:30</span></div>
+            <div class="flex justify-between p-2 bg-gray-50 rounded border-l-2 border-yellow-500 hover:bg-yellow-50"><div><div class="font-bold text-xs text-gray-700">Winner01</div><div class="text-[10px] text-gray-500">連贏10局</div></div><span class="text-[10px] text-gray-400">13:15</span></div>
+            <div class="flex justify-between p-2 bg-gray-50 rounded border-l-2 border-red-500 hover:bg-red-50"><div><div class="font-bold text-xs text-gray-700">DemoUser_2</div><div class="text-[10px] text-gray-500">IP異常</div></div><span class="text-[10px] text-gray-400">13:10</span></div>
+        `;
+
+        // 7. Balance
+        const chartBalance = echarts.init(document.getElementById('chart-balance'));
+        let balState = { type: 'count', isComparing: false };
+        const balData = { count: { buckets: ['0', '1-10K', '10-100K', '100K-1M', '1M+'], current: [150, 400, 300, 100, 20], prev: [130, 380, 320, 90, 15] }, percent: { buckets: ['0', '1-10K', '10-100K', '100K-1M', '1M+'], current: [15, 41, 31, 10, 2], prev: [14, 40, 33, 9, 1] } };
+        function switchBalance(t) { balState.type = t; document.getElementById('bal-count').className = t==='count'?'tab-btn tab-btn-orange-active':'tab-btn tab-btn-inactive'; document.getElementById('bal-percent').className = t==='percent'?'tab-btn tab-btn-orange-active':'tab-btn tab-btn-inactive'; renderBalanceChart(); }
+        function toggleBalanceCompare() { balState.isComparing = document.getElementById('bal-compare-toggle').checked; renderBalanceChart(); }
+        function renderBalanceChart() {
+            const data = balData[balState.type]; const suffix = balState.type === 'percent' ? '%' : '';
+            const option = { tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } }, legend: { bottom: 0 }, grid: { left: '3%', right: '4%', bottom: '10%', top: '10%', containLabel: true }, xAxis: { type: 'category', data: data.buckets }, yAxis: { type: 'value' }, series: [{ name: '本期', type: 'bar', data: data.current, itemStyle: { color: '#f97316' }, label: { show: true, position: 'top', formatter: '{c}'+suffix } }] };
+            if(balState.isComparing) { option.series.push({ name: '前期', type: 'bar', data: data.prev, itemStyle: { color: '#fdba74', opacity: 0.5 }, label: { show: true, position: 'top', formatter: '{c}'+suffix } }); }
+            chartBalance.setOption(option, true); // Fix: True to notMerge
+        }
+        renderBalanceChart();
+
+        // 8. Conversion
+        const chartConversion = echarts.init(document.getElementById('chart-conversion'));
+        const conversionData = { active: { logins: [8500,8200,7900,8800,9100,9500,8540], ratio: [5500,5800,5600,6200,6500,6800,6300], label: '人均押注' }, valid: { logins: [8500,8200,7900,8800,9100,9500,8540], ratio: [250,280,240,300,320,350,310], label: '人均儲值' } };
+        function switchConversion(t) { document.getElementById('conv-active').className=t==='active'?'switch-btn btn-pink active':'switch-btn switch-btn-inactive'; document.getElementById('conv-valid').className=t==='valid'?'switch-btn btn-pink active':'switch-btn switch-btn-inactive'; const d = conversionData[t]; const option={tooltip:{trigger:'axis',axisPointer:{type:'cross'}},legend:{data:['每日登入',d.label]},grid:{left:'3%',right:'4%',bottom:'3%',containLabel:true},xAxis:{type:'category',data:generateDates(7)},yAxis:[{type:'value'},{type:'value'}],series:[{name:'每日登入',type:'bar',data:d.logins,itemStyle:{color:'#e5e7eb',borderRadius:[4,4,0,0]}},{name:d.label,type:'line',yAxisIndex:1,data:d.ratio,itemStyle:{color:'#db2777'},lineStyle:{width:3},smooth:true,areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:'rgba(219,39,119,0.3)'},{offset:1,color:'rgba(219,39,119,0)'}])}}]}; chartConversion.setOption(option); }
+        switchConversion('active');
+
+        // 9. Retention
+        const chartRetention = echarts.init(document.getElementById('chart-retention'));
+        const retDates = ['11/27','11/26','11/25','11/24','11/23','11/22','11/21'];
+        const retentionColumns = ['新進用戶','1日內','3日內','5日內','7日內','14日內','30日內'];
+        const regRawData = [350, 420, 380, 500, 410, 360, 330].map((v,i)=>[0,i,v]);
+        const retMatrix = [ [48,32,25,22,15,10], [45,30,24,20,14,9], [42,28,22,18,12,8], [40,26,20,16,10,7], [38,25,19,15,9,6], [35,22,18,14,8,5], [33,20,16,12,7,4] ];
+        const retRawData = []; retMatrix.forEach((r,y)=>{ r.forEach((v,x)=>{ retRawData.push([x+1,y,v]); }); });
+        chartRetention.setOption({
+            tooltip: { position: 'top', formatter: p => p.seriesName === 'Registration' ? `新進用戶: ${p.data[2]} 人` : `留存率: ${p.data[2]}%` },
+            grid: { height: '70%', top: '15%', right: '2%', left: '3%', containLabel: true },
+            xAxis: { type: 'category', data: retentionColumns, splitArea: { show: false } },
+            yAxis: { type: 'category', data: retDates, inverse: true, splitArea: { show: false } },
+            visualMap: [ { seriesIndex: 1, min: 0, max: 50, inRange: { color: ['#eff6ff', '#1e40af'] }, right: 0, top: 0, orient: 'horizontal', text: ['留存率', ''], itemWidth: 10, itemHeight: 80 }, { seriesIndex: 0, min: 300, max: 500, inRange: { color: ['#fff7ed', '#ea580c'] }, right: 160, top: 0, orient: 'horizontal', text: ['新進用戶', ''], itemWidth: 10, itemHeight: 80 } ],
+            series: [ { name: 'Registration', type: 'heatmap', data: regRawData, label: { show: true, color: '#333', formatter: p=>p.data[2] }, itemStyle: { borderColor: '#fff', borderWidth: 2 } }, { name: 'Retention', type: 'heatmap', data: retRawData, label: { show: true, color: '#333', formatter: p=>p.data[2]+'%' }, itemStyle: { borderColor: '#fff', borderWidth: 2 } } ]
+        });
+
+        // Initial Date Text
+        handleDateChange(7);
+    </script>
+</body>
+</html>

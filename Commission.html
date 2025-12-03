@@ -1,0 +1,824 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>合規後台 - 交收報表 v30</title>
+    
+    <!-- 核心樣式與腳本 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.13.3/dist/cdn.min.js"></script>
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
+    <script src="https://npmcdn.com/flatpickr/dist/l10n/zh-tw.js"></script>
+
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        dark: { bg: '#1a1c23', surface: '#24262d', text: '#e2e8f0' }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        [x-cloak] { display: none !important; }
+
+        /* 氣泡框箭頭 */
+        .popover-arrow {
+            position: absolute;
+            top: -6px;
+            right: 14px;
+            width: 12px;
+            height: 12px;
+            background-color: #fffbeb;
+            border-left: 1px solid #fcd34d;
+            border-top: 1px solid #fcd34d;
+            transform: rotate(45deg);
+        }
+        
+        /* 表格凍結窗格設定 */
+        th.sticky-col {
+            position: sticky;
+            left: 0;
+            top: 0;
+            z-index: 50; 
+            background-color: #f9fafb;
+            border-right: 1px solid #e5e7eb;
+            border-bottom: 1px solid #e5e7eb;
+        }
+
+        th.sticky-header {
+            position: sticky;
+            top: 0;
+            z-index: 40;
+            background-color: #f9fafb;
+            border-bottom: 1px solid #e5e7eb;
+        }
+
+        td.sticky-col {
+            position: sticky;
+            left: 0;
+            z-index: 30;
+            background-color: #ffffff;
+            border-right: 1px solid #f3f4f6;
+        }
+
+        tbody tr:hover td.sticky-col { background-color: #f9fafb; }
+        tbody tr.bg-white td.sticky-col { background-color: #ffffff; }
+        tbody tr.bg-white:hover td.sticky-col { background-color: #f9fafb; }
+        tbody tr.bg-slate-50\/50 td.sticky-col { background-color: #f8fafc; }
+        tbody tr.bg-slate-50\/50:hover td.sticky-col { background-color: #f1f5f9; }
+        tbody tr.bg-gray-50\/50 td.sticky-col { background-color: #f9fafb; }
+        tbody tr.bg-gray-50\/50:hover td.sticky-col { background-color: #f3f4f6; }
+
+        /* 重點欄位凸顯 (金流商-實際交收) - 層級較低 */
+        .col-highlight-primary {
+            background-color: #eef2ff !important; /* indigo-50 */
+            color: #4338ca !important; /* indigo-700 */
+            font-weight: 800 !important;
+            border-left: 1px solid #e0e7ff;
+            border-right: 1px solid #e0e7ff;
+        }
+
+        /* 差異凸顯樣式 - 層級最高 (放在最後以覆蓋前者) */
+        .diff-highlight {
+            background-color: #fef3c7 !important; /* amber-100 */
+            color: #b45309 !important; /* amber-700 */
+            font-weight: 800 !important;
+            border-left: 1px solid #fcd34d;
+            border-right: 1px solid #fcd34d;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 text-gray-800 font-sans antialiased h-screen flex overflow-hidden" 
+      :class="{ 'dark bg-gray-900 text-gray-100': isDark }"
+      x-data="appData()" 
+      @notify.window="addToast($event.detail)">
+
+    <!-- Toast -->
+    <div class="fixed top-5 right-5 z-[100] flex flex-col gap-2 pointer-events-none">
+        <template x-for="toast in toasts" :key="toast.id">
+            <div class="pointer-events-auto bg-gray-800 text-white px-4 py-3 rounded shadow-lg flex items-center gap-3 min-w-[240px]"
+                 x-show="toast.visible"
+                 x-transition:enter="toast-enter" x-transition:enter-start="toast-enter"
+                 x-transition:enter-end="toast-enter-active" x-transition:leave="toast-leave-active"
+                 x-transition:leave-start="toast-enter-active" x-transition:leave-end="toast-leave-active">
+                <i class="ph ph-info text-yellow-400 text-xl"></i>
+                <span x-text="toast.message" class="text-sm font-medium"></span>
+            </div>
+        </template>
+    </div>
+
+    <!-- Mobile Overlay -->
+    <div x-show="mobileOpen" x-transition.opacity @click="mobileOpen = false" class="fixed inset-0 bg-gray-900/50 z-40 lg:hidden backdrop-blur-sm"></div>
+
+    <!-- Sidebar -->
+    <aside class="fixed lg:static inset-y-0 left-0 z-50 bg-white border-r border-gray-200 flex flex-col transition-all duration-300 overflow-visible"
+           :class="[mobileOpen ? 'translate-x-0 w-64 shadow-2xl' : '-translate-x-full lg:translate-x-0', sidebarOpen ? 'lg:w-64' : 'lg:w-20']">
+        
+        <!-- Logo -->
+        <div class="h-16 flex items-center px-4 border-b border-gray-100 flex-shrink-0 gap-3 overflow-hidden bg-white">
+            <button @click="mobileOpen = false" class="lg:hidden text-gray-500 hover:text-indigo-600 focus:outline-none"><i class="ph ph-x text-2xl"></i></button>
+            <button @click="toggleSidebar()" class="hidden lg:flex text-gray-500 hover:text-indigo-600 focus:outline-none flex-shrink-0 w-10 justify-center"><i class="ph ph-list text-2xl"></i></button>
+            <span class="text-xl font-bold text-gray-800 whitespace-nowrap transition-opacity duration-300" :class="(sidebarOpen || mobileOpen) ? 'opacity-100' : 'opacity-0 w-0'">合規後台</span>
+        </div>
+
+        <!-- Menu -->
+        <nav class="flex-1 overflow-y-auto py-4 px-3 space-y-1 no-scrollbar bg-white">
+            <template x-for="(menu, index) in menuItems" :key="index">
+                <div class="mb-1 relative group" 
+                     @mouseenter="hoveredIndex = index; $nextTick(() => { if($refs['tip-'+index]) tooltipTop = $refs['tip-'+index].parentElement.getBoundingClientRect().top; })" 
+                     @mouseleave="hoveredIndex = null">
+                    
+                    <button @click="toggleMenu(index)" 
+                            :x-ref="'tip-'+index"
+                            class="flex items-center transition-colors relative"
+                            :class="[
+                                (sidebarOpen || mobileOpen) 
+                                    ? 'w-full px-3 py-2.5 rounded-lg justify-between ' + (menu.isOpen ? 'bg-gray-50 text-indigo-600' : 'text-gray-600 hover:bg-gray-50')
+                                    : 'w-10 h-10 mx-auto justify-center rounded-lg text-gray-500 hover:bg-gray-100 hover:text-indigo-600' 
+                            ]">
+                        <div class="flex items-center gap-3">
+                            <i :class="['ph text-xl flex-shrink-0', menu.icon]"></i>
+                            <span class="text-sm font-medium whitespace-nowrap" x-show="sidebarOpen || mobileOpen" x-text="menu.name"></span>
+                        </div>
+                        <i class="ph ph-caret-right transition-transform duration-200" x-show="sidebarOpen || mobileOpen" :class="menu.isOpen ? 'rotate-90' : ''"></i>
+                    </button>
+
+                    <div x-show="!sidebarOpen && !mobileOpen" 
+                         class="absolute right-[-12px] top-1/2 -translate-y-1/2 h-5 w-1 bg-purple-600 rounded-l-md opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none"></div>
+
+                    <div x-show="menu.isOpen && (sidebarOpen || mobileOpen)" x-collapse class="pl-10 pr-2 space-y-1 mt-1">
+                        <template x-for="sub in menu.items" :key="sub.name">
+                            <button @click="handleSubClick(sub)" class="w-full text-left px-3 py-2 text-sm text-gray-500 rounded-md hover:text-indigo-600 hover:bg-indigo-50 transition-colors truncate"><span x-text="sub.name"></span></button>
+                        </template>
+                    </div>
+
+                    <div x-show="!sidebarOpen && !mobileOpen && hoveredIndex === index" 
+                         x-cloak
+                         class="fixed left-20 ml-2 w-48 bg-white rounded-xl shadow-xl border border-gray-100 py-2 z-[100]"
+                         :style="{ top: $el.previousElementSibling.previousElementSibling.previousElementSibling.getBoundingClientRect().top + 'px' }">
+                        <div class="px-4 py-2 border-b border-gray-50 mb-1 bg-gray-50/50 rounded-t-xl">
+                            <span class="text-sm font-bold text-gray-800" x-text="menu.name"></span>
+                        </div>
+                        <template x-for="sub in menu.items" :key="sub.name">
+                            <button @click="handleSubClick(sub)" class="w-full text-left px-4 py-2 text-sm text-gray-600 hover:text-indigo-600 hover:bg-indigo-50 transition-colors flex items-center justify-between">
+                                <span x-text="sub.name"></span>
+                                <i x-show="sub.dev" class="ph ph-wrench text-xs text-gray-300"></i>
+                            </button>
+                        </template>
+                        <div class="absolute top-4 -left-1 w-2 h-2 bg-white border-l border-b border-gray-100 rotate-45 transform"></div>
+                    </div>
+                </div>
+            </template>
+        </nav>
+
+        <!-- Footer -->
+        <div class="p-3 border-t border-gray-200 bg-white flex-shrink-0" x-show="sidebarOpen || mobileOpen">
+            <div class="flex items-center justify-between gap-1">
+                <div class="relative" x-data="{ open: false }">
+                    <button @click="open = !open" class="flex items-center gap-1.5 text-xs font-medium text-gray-600 bg-white border border-gray-200 rounded-lg px-2 py-1.5 shadow-sm hover:bg-gray-50">
+                        <i :class="isDark ? 'ph-moon' : 'ph-sun'" class="ph text-lg text-indigo-600"></i>
+                        <span x-text="isDark ? 'Dark' : 'Light'"></span>
+                        <i class="ph ph-caret-up text-gray-400"></i>
+                    </button>
+                    <div x-show="open" @click.outside="open = false" class="absolute bottom-full left-0 mb-2 w-32 bg-white border border-gray-200 rounded-xl shadow-xl overflow-hidden z-50 p-2">
+                        <div class="text-xs text-gray-400 mb-1 px-2 py-1">顯示模式</div>
+                        <button @click="isDark = false; open = false" class="w-full text-left px-2 py-2 text-sm rounded-lg flex items-center gap-2 transition-colors" :class="!isDark ? 'bg-indigo-50 text-indigo-600' : 'text-gray-600 hover:bg-gray-50'"><i class="ph ph-sun text-lg"></i> Light</button>
+                        <button @click="isDark = true; open = false" class="w-full text-left px-2 py-2 text-sm rounded-lg flex items-center gap-2 transition-colors" :class="isDark ? 'bg-indigo-50 text-indigo-600' : 'text-gray-600 hover:bg-gray-50'"><i class="ph ph-moon text-lg"></i> Dark</button>
+                    </div>
+                </div>
+                <div class="text-right flex flex-col"><span class="text-xs font-bold text-gray-700 font-mono" x-text="currentTime"></span><span class="text-[10px] text-gray-400 scale-90 origin-right">(GMT+8)</span></div>
+            </div>
+        </div>
+        <div class="p-4 border-t border-gray-200 bg-white flex flex-col items-center gap-4 flex-shrink-0" x-show="!sidebarOpen && !mobileOpen">
+            <button @click="isDark = !isDark" class="text-gray-500 hover:text-indigo-600 transition-colors w-10 h-10 flex items-center justify-center rounded-lg hover:bg-gray-100" title="切換顯示模式"><i :class="isDark ? 'ph-moon' : 'ph-sun'" class="ph text-xl"></i></button>
+            <div class="relative group cursor-help text-gray-500 hover:text-indigo-600 w-10 h-10 flex items-center justify-center rounded-lg hover:bg-gray-100"><i class="ph ph-clock text-xl"></i>
+                <div class="absolute left-full bottom-0 ml-3 px-3 py-2 bg-gray-800 text-white text-xs rounded-md whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50 shadow-lg">
+                    <div class="font-bold text-[10px] text-gray-400 mb-0.5">GMT+8</div><div class="font-mono" x-text="currentTime"></div><div class="absolute left-0 top-1/2 -translate-x-1 -translate-y-1/2 w-2 h-2 bg-gray-800 rotate-45"></div>
+                </div>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="flex-1 flex flex-col h-full overflow-hidden relative" x-data="settlementPage()">
+        
+        <!-- Header -->
+        <header class="h-16 bg-white border-b border-gray-200 flex justify-between items-center px-4 md:px-6 flex-shrink-0 z-30">
+            <!-- Left: Toggle + Title -->
+            <div class="flex items-center gap-3 md:gap-4">
+                <button @click="mobileOpen = true" class="lg:hidden text-gray-500 hover:text-indigo-600"><i class="ph ph-list text-2xl"></i></button>
+                <div class="hidden lg:block"></div>
+                <h1 class="text-xl font-bold text-gray-800">交收報表</h1>
+            </div>
+
+            <!-- Right -->
+            <div class="flex items-center gap-3 md:gap-5">
+                <!-- Lang: Flag + Text -->
+                <div class="relative" x-data="{ open: false }" @click.outside="open = false">
+                    <button @click="open = !open" class="flex items-center justify-center gap-1.5 px-2 py-1.5 hover:bg-gray-50 rounded-lg transition-colors border border-transparent hover:border-gray-200">
+                        <span class="text-xl" x-text="lang === 'tw' ? '🇹🇼' : '🇺🇸'"></span>
+                        <span class="hidden md:block text-sm font-medium text-gray-600" x-text="lang === 'tw' ? '繁中' : 'EN'"></span>
+                        <i class="ph ph-caret-down text-gray-400 text-xs hidden md:block"></i>
+                    </button>
+                    <div x-show="open" x-transition class="absolute right-0 top-12 w-28 bg-white rounded-lg shadow-lg border border-gray-100 py-1 z-50">
+                        <button @click="lang='tw'; open=false" class="w-full text-left px-4 py-2 text-sm hover:bg-gray-50 flex items-center gap-2"><span>🇹🇼</span> 繁中</button>
+                        <button @click="lang='en'; open=false" class="w-full text-left px-4 py-2 text-sm hover:bg-gray-50 flex items-center gap-2"><span>🇺🇸</span> EN</button>
+                    </div>
+                </div>
+
+                <!-- Notification -->
+                <div class="relative" x-data="{ open: false }" @click.outside="open = false">
+                    <button @click="open = !open" class="relative p-2 text-gray-500 hover:bg-gray-50 rounded-full transition-colors">
+                        <i class="ph ph-bell text-xl"></i>
+                        <span class="absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-red-500 rounded-full border-2 border-white"></span>
+                    </button>
+                    <div x-show="open" x-transition class="fixed inset-x-4 top-16 z-50 bg-white rounded-xl shadow-2xl border border-gray-100 py-2 md:absolute md:right-0 md:top-12 md:w-80 md:inset-x-auto">
+                        <div class="px-4 py-2 border-b border-gray-100 flex justify-between items-center"><span class="font-bold text-gray-800">通知中心</span><span class="text-xs text-blue-600 cursor-pointer">全部已讀</span></div>
+                        <div class="max-h-80 overflow-y-auto">
+                            <div class="px-4 py-2 text-xs font-bold text-gray-400 bg-gray-50">未讀訊息 (2)</div>
+                            <div class="px-4 py-3 bg-yellow-50 border-b border-gray-100 border-l-4 border-l-red-500"><p class="text-sm font-bold text-gray-900">⚠️ 【 即將流失 】</p><p class="text-xs text-gray-700 mt-1 font-medium">5 名玩家已無活動，請立即巡檢關懷</p></div>
+                            <div class="px-4 py-3 bg-yellow-50 border-b border-gray-100 border-l-4 border-l-red-500"><p class="text-sm font-bold text-gray-900">‼️ 【 流量異常 】</p><p class="text-xs text-gray-700 mt-1 font-medium">登入頻率進入高峰</p></div>
+                            <div class="px-4 py-2 text-xs font-bold text-gray-400 bg-gray-50">近期通知</div>
+                            <div class="px-4 py-3 hover:bg-gray-50 cursor-pointer border-b border-gray-50"><p class="text-sm font-medium text-gray-700">系統維護公告</p><p class="text-[10px] text-gray-400 mt-1">2025/11/27 10:00:00</p></div>
+                            <div class="px-4 py-3 hover:bg-gray-50 cursor-pointer border-b border-gray-50"><p class="text-sm font-medium text-gray-700">VIP 活動開跑</p><p class="text-[10px] text-gray-400 mt-1">2025/11/26 14:30:00</p></div>
+                            <div class="px-4 py-3 hover:bg-gray-50 cursor-pointer border-b border-gray-50"><p class="text-sm font-medium text-gray-700">新遊戲上線通知</p><p class="text-[10px] text-gray-400 mt-1">2025/11/25 09:15:00</p></div>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="h-8 w-px bg-gray-200"></div>
+                
+                <!-- User: Avatar + Name (Desktop) -->
+                <div class="relative" x-data="{ open: false }" @click.outside="open = false">
+                    <button @click="open = !open" class="flex items-center gap-2 hover:bg-gray-50 p-1.5 rounded-full transition-colors">
+                        <div class="w-8 h-8 rounded-full bg-indigo-100 flex items-center justify-center text-indigo-600 font-bold text-sm">Y</div>
+                        <span class="hidden md:block text-sm font-medium text-gray-700">Yvonne</span>
+                    </button>
+                    <div x-show="open" x-transition class="absolute right-0 top-12 w-48 bg-white rounded-lg shadow-lg border border-gray-100 py-1 z-50">
+                        <a href="#" class="block px-4 py-2 text-sm text-gray-700 hover:bg-gray-50"><i class="ph ph-user mr-2"></i>用戶資訊</a>
+                        <div class="border-t border-gray-100 my-1"></div>
+                        <a href="#" class="block px-4 py-2 text-sm text-red-600 hover:bg-red-50"><i class="ph ph-sign-out mr-2"></i>登出</a>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <div class="flex-1 overflow-auto bg-slate-50 p-4 md:p-6 relative h-full">
+            <div class="max-w-7xl mx-auto space-y-6 pb-10">
+                
+                <!-- Filters Section -->
+                <div class="flex flex-col gap-4">
+                    <!-- Tabs & Actions -->
+                    <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-gray-200 pb-2">
+                        <div class="flex gap-1 bg-white p-1 rounded-lg border border-gray-200 shadow-sm">
+                            <template x-for="tab in tabs" :key="tab.id">
+                                <button @click="currentTab = tab.id; refreshData(false)"
+                                        class="px-4 py-2 text-sm font-bold rounded-md transition-all flex items-center gap-2"
+                                        :class="currentTab === tab.id ? 'bg-indigo-600 text-white shadow-md' : 'text-gray-500 hover:bg-gray-100 hover:text-gray-700'">
+                                    <i :class="['ph text-lg', tab.icon]"></i><span x-text="tab.name"></span>
+                                </button>
+                            </template>
+                        </div>
+                        <div class="flex items-center gap-3 relative z-40">
+                            <div class="relative" x-data="{ showTip: false }" @click.outside="showTip = false">
+                                <button @click="showTip = !showTip" class="w-9 h-9 flex items-center justify-center text-yellow-500 bg-yellow-50 rounded-full border border-yellow-200 hover:bg-yellow-100 transition-colors shadow-sm"><i class="ph-fill ph-lightbulb text-xl"></i></button>
+                                <div x-show="showTip" x-transition.opacity class="absolute right-0 top-12 w-80 md:w-96 bg-[#fffbeb] border border-[#fcd34d] shadow-xl rounded-xl p-4 z-50 text-gray-700">
+                                    <div class="popover-arrow"></div><h4 class="font-bold text-amber-800 flex items-center gap-2 mb-2 border-b border-amber-200 pb-2"><i class="ph-fill ph-info"></i> 欄位說明</h4>
+                                    <ul class="text-xs space-y-2 list-disc pl-4 text-gray-600"><template x-for="note in currentNotes" :key="note"><li x-html="note"></li></template></ul>
+                                </div>
+                            </div>
+                            <!-- Ghost Button Style: Icon spins only when manual is true -->
+                            <button @click="refreshData(true)" class="flex items-center gap-2 px-4 py-2 text-sm font-bold text-indigo-600 bg-white border border-indigo-600 rounded-lg hover:bg-indigo-50 shadow-sm active:scale-95 transition-all">
+                                <i class="ph ph-arrows-clockwise text-lg" :class="isSpinning ? 'animate-spin' : ''"></i><span>重撈</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Filter Inputs -->
+                    <div class="bg-white rounded-xl p-4 border border-gray-200 shadow-sm flex flex-col xl:flex-row gap-4 items-end justify-between">
+                        <div class="flex flex-col md:flex-row gap-4 w-full md:w-auto items-end">
+                            <div class="flex flex-col gap-1 w-full md:w-auto">
+                                <label class="text-xs font-bold text-gray-500">日期</label>
+                                <div class="relative w-full md:w-64">
+                                    <input x-ref="datePicker" type="text" class="w-full pl-9 pr-3 py-2 bg-gray-50 border border-gray-300 rounded-lg text-sm outline-none focus:border-indigo-500 transition-colors" placeholder="選擇日期...">
+                                    <i class="ph ph-calendar absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"></i>
+                                </div>
+                            </div>
+                            <div class="flex flex-col gap-1 w-full md:w-auto relative" x-data="{ open: false }" @click.outside="open = false">
+                                <label class="text-xs font-bold text-gray-500" x-text="vendorLabel"></label>
+                                <button @click="open = !open" class="w-full md:w-56 text-left px-3 py-2 bg-gray-50 border border-gray-300 rounded-lg text-sm flex justify-between items-center hover:border-indigo-400 transition-colors">
+                                    <span class="truncate" x-text="getSelectedVendorText()"></span><i class="ph ph-caret-down text-gray-400"></i>
+                                </button>
+                                <!-- Vendor Dropdown: z-[60] -->
+                                <div x-show="open" x-transition class="absolute top-full left-0 w-full mt-1 bg-white border border-gray-200 rounded-lg shadow-lg z-[60] py-1 max-h-60 overflow-y-auto">
+                                    <div>
+                                        <div class="px-3 py-2 border-b border-gray-100 flex gap-2">
+                                            <button @click="selectAllVendors()" class="text-xs text-indigo-600 hover:underline">全選</button>
+                                            <button @click="selectedVendors = []" class="text-xs text-gray-500 hover:underline">清除</button>
+                                        </div>
+                                        <template x-for="v in (currentTab === 'token' ? vendorOptions.token : (currentTab === 'game' ? vendorOptions.game : vendorOptions.payment))">
+                                            <label class="flex items-center px-3 py-2 hover:bg-gray-50 cursor-pointer select-none">
+                                                <input type="checkbox" :value="v" x-model="selectedVendors" class="rounded text-indigo-600 focus:ring-indigo-500 w-4 h-4 mr-2 border-gray-300">
+                                                <span class="text-sm text-gray-700" x-text="v"></span>
+                                            </label>
+                                        </template>
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            <!-- Compare with Info Icon -->
+                            <div class="flex items-center gap-2 px-2 py-2.5 rounded-lg hover:bg-gray-50 border border-transparent hover:border-gray-200 transition-colors">
+                                <label class="flex items-center gap-2 cursor-pointer select-none">
+                                    <input type="checkbox" x-model="isCompareMode" class="w-4 h-4 text-indigo-600 rounded focus:ring-indigo-500 border-gray-300">
+                                    <span class="text-sm font-bold text-gray-700 whitespace-nowrap">比對</span>
+                                </label>
+                                <div class="relative flex items-center" x-data="{ show: false }">
+                                    <button @mouseenter="show = true" @mouseleave="show = false" @click="show = !show" class="text-gray-400 hover:text-indigo-600 transition-colors focus:outline-none">
+                                        <i class="ph-fill ph-info text-lg"></i>
+                                    </button>
+                                    <div x-show="show" x-transition.opacity class="absolute left-full ml-2 bottom-1/2 translate-y-1/2 w-max px-2 py-1 bg-gray-800 text-white text-xs rounded shadow-lg z-50 pointer-events-none">
+                                        我方 / 對方
+                                        <div class="absolute right-full top-1/2 -translate-y-1/2 -mr-1 w-2 h-2 bg-gray-800 rotate-45"></div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <button @click="refreshData(true)" class="w-10 h-10 flex-shrink-0 flex items-center justify-center bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 shadow-md active:scale-95 transition-all ml-auto">
+                            <i class="ph ph-magnifying-glass text-xl"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Result Container -->
+                <div class="bg-white border border-gray-200 shadow-sm rounded-xl overflow-hidden flex flex-col h-full relative min-h-[500px]">
+                    <div x-show="isLoading" class="absolute inset-0 bg-white/70 z-50 flex items-center justify-center backdrop-blur-sm">
+                        <div class="flex flex-col items-center gap-2"><i class="ph ph-spinner animate-spin text-3xl text-indigo-600"></i><span class="text-sm font-medium text-gray-600">數據更新中...</span></div>
+                    </div>
+
+                    <!-- Summary -->
+                    <div class="border-b border-gray-200 bg-white overflow-x-auto no-scrollbar">
+                        <div class="flex flex-nowrap gap-10 p-5 min-w-max justify-end">
+                            <template x-for="metric in summaryMetrics" :key="metric.label">
+                                <div class="flex flex-col min-w-[120px] items-end border-r border-gray-100 pr-8 last:border-0 last:pr-0">
+                                    <span class="text-xs text-gray-500 mb-1 whitespace-nowrap" x-text="metric.label"></span>
+                                    <span class="font-bold text-xl font-mono whitespace-nowrap" 
+                                          :class="getSummaryColor(metric.value.my, metric.label)" 
+                                          x-text="formatCurrency(metric.value.my, metric.isCurrency, metric.label)"></span>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+
+                    <!-- Table -->
+                    <div class="overflow-auto flex-1 relative">
+                        <table class="w-full text-sm text-gray-600 whitespace-nowrap border-collapse min-w-max table-fixed">
+                            <thead class="bg-gray-50 text-xs text-gray-700 uppercase">
+                                <tr>
+                                    <th class="px-6 py-3 text-left sticky-col w-[240px] min-w-[240px] max-w-[240px]">日期 / <span x-text="currentTab === 'token' ? '項目' : '廠商'"></span></th>
+                                    <template x-for="(header, index) in tableHeaders" :key="index">
+                                        <th class="px-6 py-3 text-right sticky-header bg-gray-50 w-[140px] min-w-[140px] max-w-[140px]" x-text="header"></th>
+                                    </template>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-gray-100">
+                                <template x-for="row in tableData" :key="row.id">
+                                    <template x-if="true">
+                                        <tbody class="group">
+                                            <tr class="hover:bg-gray-50 transition-colors cursor-pointer bg-slate-50/50" @click="row.expanded = !row.expanded">
+                                                <td class="px-6 py-3 text-left font-bold text-gray-800 flex items-center gap-2 sticky-col w-[240px] min-w-[240px] max-w-[240px]">
+                                                    <div class="w-5 h-5 flex items-center justify-center rounded border border-gray-300 text-gray-500 bg-white transition-colors hover:border-indigo-500 hover:text-indigo-600 shadow-sm flex-shrink-0"><i class="ph text-xs" :class="row.expanded ? 'ph-minus' : 'ph-plus'"></i></div>
+                                                    <span x-text="row.date" class="truncate"></span>
+                                                </td>
+                                                <template x-for="(val, idx) in row.metrics" :key="idx">
+                                                    <td class="px-6 py-3 text-right font-medium truncate w-[140px] min-w-[140px] max-w-[140px]" 
+                                                        :class="getCellClass(val.my, val.their, tableHeaders[idx])">
+                                                        <span x-text="formatCurrency(val.my, !['筆數','局數','抽成(%)','其他'].includes(tableHeaders[idx]), tableHeaders[idx]) + (tableHeaders[idx].includes('(%)') && typeof val.my === 'number' ? '%' : '')"></span>
+                                                        <template x-if="isCompareMode"><span class="text-xs opacity-75 block mt-0.5" x-text="'/ ' + formatCurrency(val.their, !['筆數','局數','抽成(%)','其他'].includes(tableHeaders[idx]), tableHeaders[idx]) + (tableHeaders[idx].includes('(%)') && typeof val.their === 'number' ? '%' : '')"></span></template>
+                                                    </td>
+                                                </template>
+                                            </tr>
+                                            <template x-if="row.expanded">
+                                                <template x-for="vendor in row.vendors" :key="vendor.name">
+                                                    <template x-if="true">
+                                                        <tr class="bg-white hover:bg-gray-50 border-t border-gray-100">
+                                                            <td class="px-6 py-3 text-left pl-12 flex items-center gap-2 relative sticky-col w-[240px] min-w-[240px] max-w-[240px]">
+                                                                <div class="absolute left-6 top-0 bottom-1/2 w-px bg-gray-300"></div><div class="absolute left-6 top-1/2 w-4 h-px bg-gray-300"></div>
+                                                                <template x-if="currentTab !== 'token'">
+                                                                    <button @click="vendor.expanded = !vendor.expanded" class="w-4 h-4 flex items-center justify-center rounded border border-gray-200 text-gray-400 hover:text-indigo-600 hover:border-indigo-400 bg-white mr-1 shadow-sm flex-shrink-0"><i class="ph text-[10px]" :class="vendor.expanded ? 'ph-minus' : 'ph-plus'"></i></button>
+                                                                </template>
+                                                                <span class="font-medium text-gray-700 truncate" :class="currentTab === 'token' ? 'ml-6' : ''" x-text="vendor.name"></span>
+                                                            </td>
+                                                            <template x-for="(vVal, vIdx) in vendor.metrics" :key="vIdx">
+                                                                <td class="px-6 py-3 text-right truncate w-[140px] min-w-[140px] max-w-[140px]" 
+                                                                    :class="getCellClass(vVal.my, vVal.their, tableHeaders[vIdx])">
+                                                                    <span x-text="formatCurrency(vVal.my, !['筆數','局數','抽成(%)','其他'].includes(tableHeaders[vIdx]), tableHeaders[vIdx]) + (tableHeaders[vIdx].includes('(%)') && typeof vVal.my === 'number' ? '%' : '')"></span>
+                                                                    <template x-if="isCompareMode"><span class="text-xs opacity-75 block mt-0.5" x-text="'/ ' + formatCurrency(vVal.their, !['筆數','局數','抽成(%)','其他'].includes(tableHeaders[vIdx]), tableHeaders[vIdx]) + (tableHeaders[vIdx].includes('(%)') && typeof vVal.their === 'number' ? '%' : '')"></span></template>
+                                                                </td>
+                                                            </template>
+                                                        </tr>
+                                                    </template>
+                                                </template>
+                                            </template>
+                                            <template x-if="row.expanded && currentTab !== 'token'">
+                                                <template x-for="vendor in row.vendors" :key="vendor.name + '_types'">
+                                                    <template x-if="vendor.expanded">
+                                                        <template x-for="type in vendor.types" :key="type.name">
+                                                            <tr class="bg-gray-50/50 hover:bg-gray-100 text-xs text-gray-500 border-t border-gray-50">
+                                                                <td class="px-6 py-2 text-left pl-24 relative sticky-col w-[240px] min-w-[240px] max-w-[240px]">
+                                                                    <div class="absolute left-6 top-0 bottom-0 w-px bg-gray-300"></div><span x-text="type.name" class="truncate"></span>
+                                                                </td>
+                                                                <template x-for="(tVal, tIdx) in type.metrics" :key="tIdx">
+                                                                    <td class="px-6 py-2 text-right truncate w-[140px] min-w-[140px] max-w-[140px]" 
+                                                                        :class="getCellClass(tVal.my, tVal.their, tableHeaders[tIdx])">
+                                                                        <span x-text="formatCurrency(tVal.my, !['筆數','局數','抽成(%)','其他'].includes(tableHeaders[tIdx]), tableHeaders[tIdx]) + (tableHeaders[tIdx].includes('(%)') && typeof tVal.my === 'number' ? '%' : '')"></span>
+                                                                        <template x-if="isCompareMode"><span class="text-xs opacity-75 block mt-0.5" x-text="'/ ' + formatCurrency(tVal.their, !['筆數','局數','抽成(%)','其他'].includes(tableHeaders[tIdx]), tableHeaders[tIdx]) + (tableHeaders[tIdx].includes('(%)') && typeof tVal.their === 'number' ? '%' : '')"></span></template>
+                                                                    </td>
+                                                                </template>
+                                                            </tr>
+                                                        </template>
+                                                    </template>
+                                                </template>
+                                            </template>
+                                        </tbody>
+                                    </template>
+                                </template>
+                            </tbody>
+                        </table>
+                        <div x-show="!isLoading && tableData.length === 0" class="p-10 text-center text-gray-400"><i class="ph ph-file-search text-4xl mb-2"></i><p>查無資料</p></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        function appData() {
+            return {
+                lang: 'tw', isDark: false, sidebarOpen: false, mobileOpen: false, hoveredIndex: null, toasts: [], currentTime: '',
+                menuItems: [
+                    { name: '報表管理', icon: 'ph-chart-bar', isOpen: true, items: [{name: '交收報表', active: true}, {name: '玩家分析', dev: true}] },
+                    { name: '紀錄管理', icon: 'ph-clipboard-text', isOpen: false, items: [{name: '押注紀錄'}, {name: '登入紀錄', dev: true}, {name: '異動紀錄', dev: true}, {name: 'VIP 階級紀錄', dev: true}] },
+                    { name: '財務管理', icon: 'ph-currency-circle-dollar', isOpen: false, items: [{name: '儲值紀錄'}, {name: '交易紀錄'}, {name: '代幣異常紀錄', dev: true}] },
+                    { name: '設定管理', icon: 'ph-gear', isOpen: false, items: [{name: '系統設定'}, {name: 'VIP 階級'}] },
+                    { name: '客端管理', icon: 'ph-megaphone', isOpen: false, items: [{name: '跑馬燈公告'}, {name: '輪播廣告', dev: true}, {name: '優惠活動'}] },
+                    { name: '活動管理', icon: 'ph-gift', isOpen: false, items: [{name: '簽到有禮', dev: true}] },
+                    { name: '遊戲管理', icon: 'ph-game-controller', isOpen: false, items: [{name: '遊戲設定'}, {name: '遊戲曝光', dev: true}] },
+                    { name: '儲值管理', icon: 'ph-credit-card', isOpen: false, items: [{name: '金流設定', dev: true}, {name: '金流商戶', dev: true}, {name: '儲值優惠', dev: true}] },
+                    { name: '會員管理', icon: 'ph-users', isOpen: false, items: [{name: '會員列表'}] },
+                    { name: '用戶管理', icon: 'ph-user-gear', isOpen: false, items: [{name: '用戶列表', dev: true}, {name: '用戶角色', dev: true}] },
+                ],
+                init() { this.updateClock(); setInterval(() => this.updateClock(), 1000); },
+                updateClock() { this.currentTime = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' }); },
+                toggleSidebar() { this.sidebarOpen = !this.sidebarOpen; },
+                toggleMenu(index) { this.menuItems[index].isOpen = !this.menuItems[index].isOpen; },
+                handleSubClick(item) { if (item.dev) this.$dispatch('notify', { message: '該功能正在開發中' }); },
+                addToast(data) { const id = Date.now(); this.toasts.push({ id, message: data.message, visible: true }); setTimeout(() => { this.toasts = this.toasts.filter(t => t.id !== id); }, 3000); }
+            }
+        }
+
+        function settlementPage() {
+            return {
+                currentTab: 'token', 
+                isLoading: false,
+                isSpinning: false,
+                dateRangeLabel: '',
+                selectedVendors: ['OX', 'FC'],
+                isCompareMode: false,
+                
+                tabs: [
+                    { id: 'token', name: '代幣商', icon: 'ph-coin' },
+                    { id: 'game', name: '遊戲商', icon: 'ph-game-controller' },
+                    { id: 'payment', name: '金流商', icon: 'ph-credit-card' }
+                ],
+
+                vendorOptions: {
+                    token: ['OX', 'FC', 'JDB', 'TC'],
+                    game: ['FC', 'JDB', 'PG', 'CQ9'],
+                    payment: ['GASH', 'MyCard', 'Green', 'LinePay']
+                },
+
+                summaryMetrics: [],
+                tableHeaders: [],
+                tableData: [],
+
+                init() {
+                    flatpickr(this.$refs.datePicker, {
+                        mode: "range",
+                        dateFormat: "Y-m-d",
+                        defaultDate: [new Date().setDate(new Date().getDate() - 7), new Date()],
+                        locale: "zh_tw",
+                        onClose: (dates, str) => { this.dateRangeLabel = str; this.refreshData(); }
+                    });
+                    this.dateRangeLabel = this.$refs.datePicker.value;
+                    this.refreshData();
+                    
+                    this.$watch('currentTab', (val) => {
+                        if (val === 'token') this.selectedVendors = ['OX', 'FC'];
+                        else if (val === 'game') this.selectedVendors = ['FC', 'JDB'];
+                        else this.selectedVendors = ['GASH', 'MyCard'];
+                    });
+                },
+
+                get vendorLabel() {
+                    const map = { token: '代幣商', game: '遊戲商', payment: '金流商' };
+                    return map[this.currentTab];
+                },
+
+                get currentNotes() {
+                    if(this.currentTab === 'token') return [
+                        '淨值：購買 + 更新(+) - 更新(-) - 暫存區(+) + 暫存區(-) <span class="text-red-500 font-bold">《 待確認公式 》</span>',
+                        '購買星幣：+ (儲值)', '更新星幣：+ 、 - (押注/派彩/贈禮)', '負值以紅字顯示'
+                    ];
+                    if(this.currentTab === 'game') return [
+                        'JP Contribution: 累積彩金貢獻值', 
+                        'JP Prize: 彩金中獎金額',
+                        '贏分 = 派彩金額',
+                        '輸贏 = 派彩 - 押注'
+                    ];
+                    if(this.currentTab === 'payment') return [
+                        '實際交收：扣除手續費 + 依據「抽成%」後，實際到帳取得的金額', 
+                        '抽成%：每筆訂單需 Gash 抽取後返回的比例',
+                        '手續費：金流固定酌收的相關處理費用'
+                    ];
+                    return [];
+                },
+
+                getSelectedVendorText() {
+                    if (!this.selectedVendors.length) return '未選擇';
+                    if (this.selectedVendors.length === this.vendorOptions[this.currentTab].length) return '全部廠商';
+                    return `已選 ${this.selectedVendors.length} 項`;
+                },
+
+                selectAllVendors() {
+                    this.selectedVendors = [...this.vendorOptions[this.currentTab]];
+                },
+
+                formatCurrency(value, isCurrency = true, label = '') {
+                    if (typeof value === 'string' && value.includes('~')) return value;
+                    if (!isCurrency) return value.toLocaleString();
+                    return (value < 0 ? '-$' : '$') + Math.abs(value).toLocaleString();
+                },
+
+                refreshData(manual = false) {
+                    this.isLoading = true;
+                    if(manual) this.isSpinning = true;
+                    setTimeout(() => {
+                        this.generateMockData();
+                        this.isLoading = false;
+                        this.isSpinning = false;
+                    }, 600);
+                },
+
+                getCellClass(myVal, theirVal, header) {
+                    let classes = [];
+                    
+                    if (this.currentTab === 'payment' && header === '實際交收') {
+                        classes.push('col-highlight-primary');
+                    }
+
+                    if (myVal !== theirVal) {
+                        classes.push('diff-highlight');
+                    } else {
+                        if (this.currentTab === 'game') {
+                            if (header === '輸贏') {
+                                if (myVal > 0) classes.push('text-green-600 font-bold');
+                                else if (myVal < 0) classes.push('text-red-500');
+                                else classes.push('text-gray-800');
+                            } else {
+                                classes.push('text-gray-800');
+                            }
+                        } else {
+                            if (typeof myVal === 'number' && myVal < 0) classes.push('text-red-500');
+                            else classes.push('text-gray-800');
+                        }
+                    }
+                    return classes.join(' ');
+                },
+
+                getSummaryColor(val, label) {
+                    if (typeof val === 'string' && val.includes('~')) return 'text-gray-800';
+                    if (this.currentTab === 'game' && label === '輸贏') {
+                        if (val > 0) return 'text-green-600';
+                        if (val < 0) return 'text-red-500';
+                        return 'text-gray-800';
+                    }
+                    if (val < 0) return 'text-red-500';
+                    if (label === '淨值' || label === '實際交收' || label === '輸贏') return 'text-indigo-600';
+                    return 'text-gray-800';
+                },
+
+                generateMockData() {
+                    const dates = ['2025-10-03', '2025-10-02', '2025-10-01'];
+                    
+                    this.tableData = dates.map((date, i) => {
+                        let row = { id: i, date: date, expanded: true, metrics: [], vendors: [] };
+                        
+                        this.selectedVendors.forEach(vName => {
+                            let vendor = { name: vName, expanded: false, metrics: [], types: [] };
+                            
+                            if (this.currentTab === 'game') {
+                                ['電子', '捕魚'].forEach(t => {
+                                    vendor.types.push({ name: t, metrics: this.getGameMetrics() }); 
+                                });
+                            } else if (this.currentTab === 'payment') {
+                                ['點數卡', '信用卡'].forEach(t => {
+                                    vendor.types.push({ name: t, metrics: this.getRandomMetrics(7) });
+                                });
+                            } else if (this.currentTab === 'token') {
+                                vendor.metrics = this.getRandomMetrics(7);
+                            }
+
+                            if (vendor.types.length > 0) {
+                                vendor.metrics = vendor.types.reduce((acc, curr) => {
+                                    return curr.metrics.map((m, idx) => ({
+                                        my: (acc[idx]?.my || 0) + m.my,
+                                        their: (acc[idx]?.their || 0) + m.their
+                                    }));
+                                }, []);
+                            }
+                            row.vendors.push(vendor);
+                        });
+
+                        // Calculate Date Row Metrics
+                        if (this.currentTab === 'payment') {
+                            row.metrics = new Array(7).fill(null).map((_, idx) => {
+                                // Column 4 is "抽成(%)"
+                                if (idx === 4) {
+                                    let allMy = [];
+                                    let allTheir = [];
+                                    
+                                    // Hardcoded logic for specific dates based on prompt
+                                    if (i === 0) { return { my: '16.29% ~ 9.35%', their: '' }; }
+                                    if (i === 1) { return { my: '8.93% ~ 9.73%', their: '' }; }
+                                    if (i === 2) { return { my: '7.87% ~ 9.68%', their: '' }; }
+
+                                    // Default fallback
+                                    row.vendors.forEach(v => {
+                                        if (v.types.length) {
+                                            v.types.forEach(t => {
+                                                allMy.push(t.metrics[idx].my);
+                                                allTheir.push(t.metrics[idx].their);
+                                            });
+                                        } else {
+                                            allMy.push(v.metrics[idx].my);
+                                            allTheir.push(v.metrics[idx].their);
+                                        }
+                                    });
+                                    const myMin = Math.min(...allMy).toFixed(2);
+                                    const myMax = Math.max(...allMy).toFixed(2);
+                                    return { my: `${myMin}% ~ ${myMax}%`, their: '' };
+                                } else if (idx === 1 && i === 0) {
+                                    // Force diff on Actual Settlement (Col 1) for first row
+                                    return { 
+                                        my: row.vendors.reduce((acc, curr) => acc + curr.metrics[idx].my, 0),
+                                        their: row.vendors.reduce((acc, curr) => acc + curr.metrics[idx].my, 0) + 500
+                                    };
+                                } else {
+                                    return row.vendors.reduce((acc, curr) => ({
+                                        my: acc.my + curr.metrics[idx].my,
+                                        their: acc.their + curr.metrics[idx].their
+                                    }), {my: 0, their: 0});
+                                }
+                            });
+                        } else {
+                            row.metrics = row.vendors.reduce((acc, curr) => {
+                                return curr.metrics.map((m, idx) => ({
+                                    my: (acc[idx]?.my || 0) + m.my,
+                                    their: (acc[idx]?.their || 0) + m.their
+                                }));
+                            }, []);
+                        }
+
+                        return row;
+                    });
+
+                    if (this.currentTab === 'token') {
+                        this.tableHeaders = ['筆數', '淨值', '購買', '更新(+)', '更新(-)', '暫存區(+)', '暫存區(-)'];
+                        const totals = this.calculateTotals(7);
+                        this.summaryMetrics = [
+                            { label: '筆數', value: totals[0], isCurrency: false },
+                            { label: '淨值', value: totals[1], highlight: true },
+                            { label: '購買', value: totals[2] },
+                            { label: '更新(+)', value: totals[3] },
+                            { label: '更新(-)', value: totals[4] },
+                            { label: '暫存區(+)', value: totals[5] },
+                            { label: '暫存區(-)', value: totals[6] },
+                        ];
+
+                    } else if (this.currentTab === 'game') {
+                        this.tableHeaders = ['筆數', '局數', '押注', '有效押注', '贏分', '輸贏', 'JP Contrib.', 'JP Prize'];
+                        const totals = this.calculateTotals(8);
+                        this.summaryMetrics = [
+                            { label: '筆數', value: totals[0], isCurrency: false },
+                            { label: '局數', value: totals[1], isCurrency: false },
+                            { label: '押注', value: totals[2] },
+                            { label: '有效押注', value: totals[3] },
+                            { label: '贏分', value: totals[4] },
+                            { label: '輸贏', value: totals[5], highlight: true },
+                            { label: 'JP Contrib', value: totals[6] },
+                            { label: 'JP Prize', value: totals[7] },
+                        ];
+
+                    } else if (this.currentTab === 'payment') {
+                        this.tableHeaders = ['筆數', '實際交收', '金額', '代幣', '抽成(%)', '手續費', '其他'];
+                        const totals = this.calculateTotals(7, true);
+                        this.summaryMetrics = [
+                            { label: '筆數', value: totals[0], isCurrency: false },
+                            { label: '實際交收', value: totals[1], highlight: true },
+                            { label: '金額', value: totals[2] },
+                            { label: '代幣', value: totals[3] },
+                            { label: '抽成(%)', value: totals[4], isCurrency: false }, 
+                            { label: '手續費', value: totals[5] },
+                            { label: '其他', value: totals[6], isCurrency: false },
+                        ];
+                    }
+                },
+
+                getGameMetrics() {
+                    let m = {};
+                    m.count = Math.floor(Math.random() * 500) + 1;
+                    m.rounds = m.count * (Math.floor(Math.random() * 5) + 1);
+                    m.bet = Math.floor(Math.random() * 1000000) + 1000;
+                    m.validBet = Math.floor(m.bet * 0.95);
+                    if(m.validBet === 0) m.validBet = m.bet;
+                    m.win = Math.floor(Math.random() * 1000000) + 100;
+                    m.pl = m.win - m.bet; 
+                    m.jpContrib = Math.floor(Math.random() * 5000) + 100;
+                    m.jpPrize = Math.random() > 0.9 ? Math.floor(Math.random() * 50000) : 0;
+
+                    const myArr = [m.count, m.rounds, m.bet, m.validBet, m.win, m.pl, m.jpContrib, m.jpPrize];
+                    return myArr.map(val => {
+                        if (Math.random() > 0.9) return { my: val, their: Math.floor(val * 1.02) + 1 };
+                        return { my: val, their: val };
+                    });
+                },
+
+                getRandomMetrics(count) {
+                    return Array.from({length: count}, (_, i) => {
+                        let myVal = 0;
+                        if (this.currentTab === 'payment' && i === 4) { // Commission %
+                                myVal = parseFloat((Math.random() * 9 + 1).toFixed(2));
+                        } else if (this.currentTab === 'payment' && (i === 5 || i === 6)) { // Fee/Other
+                                myVal = Math.floor(Math.random() * 500) + 10;
+                        } else {
+                            if(i === 0) myVal = Math.floor(Math.random() * 50); 
+                            else {
+                                const raw = Math.floor(Math.random() * 100000);
+                                if (['更新(-)', '暫存區(-)', '輸贏'].some(k => this.tableHeaders[i]?.includes(k))) {
+                                    myVal = this.tableHeaders[i]?.includes('(-)') ? -raw : raw;
+                                } else {
+                                    myVal = raw;
+                                }
+                            }
+                        }
+                        
+                        let theirVal = myVal;
+                        // For commission, slightly differ the rate
+                        if (this.currentTab === 'payment' && i === 4) {
+                            if (Math.random() > 0.9) theirVal = parseFloat((myVal + 0.1).toFixed(2));
+                        } else {
+                            if (Math.random() > 0.9) theirVal = Math.floor(myVal * 1.05);
+                        }
+
+                        return { my: myVal, their: theirVal };
+                    });
+                },
+
+                calculateTotals(cols, isPayment = false) {
+                    let totals = new Array(cols).fill({my:0, their:0});
+                    
+                    if (isPayment) {
+                        // Use random logic to simulate "Global Min ~ Max" for the summary
+                        totals = totals.map((_, idx) => {
+                            if (idx === 4) return { my: `1.50% ~ 10.00%`, their: '' };
+                            return {my:0, their:0};
+                        });
+                    } else {
+                        totals = totals.map(() => ({my:0, their:0}));
+                    }
+
+                    this.tableData.forEach(row => {
+                        row.metrics.forEach((val, idx) => {
+                            if (isPayment && idx === 4) return;
+                            totals[idx].my += typeof val.my === 'number' ? val.my : 0;
+                            totals[idx].their += typeof val.their === 'number' ? val.their : 0;
+                        });
+                    });
+                    
+                    return totals;
+                }
+            }
+        }
+    </script>
+</body>
+</html>
